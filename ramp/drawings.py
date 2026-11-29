@@ -12,15 +12,19 @@ from __future__ import annotations
 
 import datetime as _dt
 import math
+import os
+import tempfile
 from pathlib import Path
 
 import ezdxf
-import matplotlib
+
+# matplotlib needs a writable config/cache folder; on Vercel only /tmp is writable
+os.environ.setdefault("MPLCONFIGDIR", os.path.join(tempfile.gettempdir(), "matplotlib"))
+import matplotlib  # noqa: E402
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
-from build123d import Compound, Location, Vector  # noqa: E402
 from ezdxf.addons.drawing import Frontend, RenderContext  # noqa: E402
 from ezdxf.addons.drawing.config import (BackgroundPolicy, ColorPolicy, Configuration,  # noqa: E402
                                          LinePolicy)
@@ -31,7 +35,8 @@ from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
 from .bom import Bom  # noqa: E402
 from .cnc import Nesting, draw_part  # noqa: E402
 from .geometry import Design, FlatPart, bbox, bulge_points  # noqa: E402
-from .model3d import Part3D  # noqa: E402
+from .hlr import project, view_basis  # noqa: E402
+from .solids import SolidPart as Part3D  # noqa: E402
 
 A3 = (420.0, 297.0)
 FRAME = 10.0
@@ -159,34 +164,6 @@ class Sheet:
 # Projection helpers
 # ----------------------------------------------------------------------------
 
-def _edge_pts(edge, chord=1.0) -> list[tuple[float, float]]:
-    try:
-        ln = edge.length
-    except Exception:  # pragma: no cover
-        ln = 1
-    if edge.geom_type.name == "LINE":
-        a, b = edge.position_at(0), edge.position_at(1)
-        return [(a.X, a.Y), (b.X, b.Y)]
-    n = max(6, min(120, int(ln / chord)))
-    return [(v.X, v.Y) for v in (edge.position_at(i / n) for i in range(n + 1))]
-
-
-def project(shape, view_dir, up=(0, 0, 1)):
-    """Orthographic hidden-line projection. view_dir points from camera to model."""
-    vd = np.asarray(view_dir, float)
-    cam = tuple(-vd / np.linalg.norm(vd) * 100000)
-    vis, hid = shape.project_to_viewport(cam, viewport_up=up, look_at=(0, 0, 0))
-    return [_edge_pts(e) for e in vis], [_edge_pts(e) for e in hid]
-
-
-def view_basis(view_dir, up=(0, 0, 1)):
-    d = np.asarray(view_dir, float)
-    d /= np.linalg.norm(d)
-    right = np.cross(d, np.asarray(up, float))
-    right /= np.linalg.norm(right)
-    return right, np.cross(right, d)
-
-
 def _pl_bbox(pls):
     pts = [p for pl in pls for p in pl]
     return bbox(pts)
@@ -212,7 +189,7 @@ def _pick_scale(fit_w, fit_h, need_w, need_h) -> float:
 # Sheets
 # ----------------------------------------------------------------------------
 
-def assembly_sheet(design: Design, comp: Compound, n: int, total: int) -> Sheet:
+def assembly_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> Sheet:
     p, d = design.params, design.derived
     L, W, H = p.length, p.width, p.height
     Hm = H + p.side_lip + p.carpet_thickness + p.cleat_height + 5
@@ -224,13 +201,13 @@ def assembly_sheet(design: Design, comp: Compound, n: int, total: int) -> Sheet:
     top_oy = oy + Hm * s + 24           # top view origin (y=0)
     rx = ox + L * s + 26                # right view origin (y=0)
 
-    vis, hid = project(comp, (0, 1, 0))           # front: looking +Y, u = X, v = Z
+    vis, hid = project(parts, (0, 1, 0))          # front: looking +Y, u = X, v = Z
     _place(sh, hid, s, ox, oy, "HIDDEN")
     _place(sh, vis, s, ox, oy, "VISIBLE")
-    vis, hid = project(comp, (0, 0, -1), up=(0, 1, 0))   # top: u = X, v = Y
+    vis, hid = project(parts, (0, 0, -1), up=(0, 1, 0))  # top: u = X, v = Y
     _place(sh, hid, s, ox, top_oy, "HIDDEN")
     _place(sh, vis, s, ox, top_oy, "VISIBLE")
-    vis, hid = project(comp, (-1, 0, 0))          # right (bed end): u = Y, v = Z
+    vis, hid = project(parts, (-1, 0, 0))         # right (bed end): u = Y, v = Z
     _place(sh, hid, s, rx, oy, "HIDDEN")
     _place(sh, vis, s, rx, oy, "VISIBLE")
 
@@ -272,13 +249,13 @@ def assembly_sheet(design: Design, comp: Compound, n: int, total: int) -> Sheet:
     return sh
 
 
-def iso_sheet(design: Design, parts: list[Part3D], comp: Compound, bom: Bom, n: int, total: int) -> Sheet:
+def iso_sheet(design: Design, parts: list[Part3D], bom: Bom, n: int, total: int) -> Sheet:
     sh = Sheet("Isometric & exploded view", design, None)
     vd = (1.0, 1.25, -0.85)          # camera at front-left-above (floor end, right side)
-    right, upv = view_basis(vd)
+    right, upv, _ = view_basis(vd)
 
     # assembled iso (left)
-    vis, _ = project(comp, vd)
+    vis, _ = project(parts, vd, hidden=False)
     x0, y0, x1, y1 = _pl_bbox(vis)
     s = min(185 / (x1 - x0), 150 / (y1 - y0))
     dx, dy = 20 - x0 * s, 128 - y0 * s
@@ -286,12 +263,7 @@ def iso_sheet(design: Design, parts: list[Part3D], comp: Compound, bom: Bom, n: 
     sh.text("ISOMETRIC (NTS)", (20, 120), h=2.8)
 
     # exploded iso (right) with balloons
-    exploded = []
-    for pt in parts:
-        ex = pt.explode
-        exploded.append(pt.solid.moved(Location(ex)))
-    ecomp = Compound(exploded)
-    vis, _ = project(ecomp, vd)
+    vis, _ = project(parts, vd, offsets=[pt.explode for pt in parts], hidden=False)
     x0, y0, x1, y1 = _pl_bbox(vis)
     s2 = min(180 / (x1 - x0), 150 / (y1 - y0))
     dx2, dy2 = 222 - x0 * s2, 130 - y0 * s2
@@ -304,14 +276,14 @@ def iso_sheet(design: Design, parts: list[Part3D], comp: Compound, bom: Bom, n: 
     item_of["C1"] = len(design.flats) + 1
     item_of["CP"] = len(design.flats) + 2
     seen = set()
-    for pt, so in zip(parts, exploded):
-        key = pt.code.split("-")[0] if pt.code.startswith(("C1",)) else pt.code
+    for pt in parts:
+        key = pt.code.split("-")[0] if pt.code.startswith(("C1", "CP")) else pt.code
         if key in seen:
             continue
         seen.add(key)
-        c = _anchor(pt, so, design)
-        u = np.dot([c.X, c.Y, c.Z], right) * s2 + dx2
-        v = np.dot([c.X, c.Y, c.Z], upv) * s2 + dy2
+        c = _anchor(pt, design)
+        u = float(np.dot(c, right)) * s2 + dx2
+        v = float(np.dot(c, upv)) * s2 + dy2
         bx, by = u + 14, v + 12
         sh.line((u, v), (bx - 3.2 * 0.7, by - 3.2 * 0.7), "BALLOON")
         sh.msp.add_circle((bx, by), 3.2, dxfattribs={"layer": "BALLOON"})
@@ -343,13 +315,14 @@ def iso_sheet(design: Design, parts: list[Part3D], comp: Compound, bom: Bom, n: 
     return sh
 
 
-def _anchor(pt: Part3D, solid, design: Design):
-    """A point on solid material for balloon leaders (side panels' centre is in the window)."""
-    c = solid.center()
+def _anchor(pt: Part3D, design: Design) -> np.ndarray:
+    """A point on solid material for balloon leaders, exploded position (side panels' centre is in the window)."""
+    v, _ = pt.mesh()
+    c = (v.min(axis=0) + v.max(axis=0)) / 2 + np.asarray(pt.explode)
     if pt.code.startswith("P1"):
         p = design.params
         ex, _, ez = pt.explode
-        return Vector(p.length - 25 + ex, c.Y, p.height * 0.55 + ez)
+        c = np.array([p.length - 25 + ex, c[1], p.height * 0.55 + ez])
     return c
 
 
@@ -491,21 +464,14 @@ def render_pdf(sheets: list[Sheet], path: Path) -> None:
 def export_drawings(design: Design, parts: list[Part3D], bom: Bom, nesting: Nesting, out_dir) -> list[Path]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    comp = Compound([pt.solid for pt in parts])
     total = 2 + len(design.flats) + nesting.sheets
-    asm = [assembly_sheet(design, comp, 1, total), iso_sheet(design, parts, comp, bom, 2, total)]
+    asm = [assembly_sheet(design, parts, 1, total), iso_sheet(design, parts, bom, 2, total)]
     detail = [part_sheet(design, f, i, 3 + i - 1, total) for i, f in enumerate(design.flats, 1)]
     nest = [nesting_sheet(design, nesting, si, 3 + len(design.flats) + si, total) for si in range(nesting.sheets)]
 
     files = []
     asm[0].doc.saveas(out / "assembly_A3.dxf")
     files.append(out / "assembly_A3.dxf")
-    render_pdf(asm, out / "assembly_A3.pdf")
-    files.append(out / "assembly_A3.pdf")
-    render_pdf(detail, out / "parts_A3.pdf")
-    files.append(out / "parts_A3.pdf")
-    render_pdf(nest, out / "nesting_A3.pdf")
-    files.append(out / "nesting_A3.pdf")
     render_pdf(asm + detail + nest, out / "drawing_set_A3.pdf")
     files.append(out / "drawing_set_A3.pdf")
     return files

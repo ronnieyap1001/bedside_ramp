@@ -1,0 +1,6 @@
+-r requirements.txt
+uvicorn>=0.29
+pytest>=8
+httpx>=0.27
+# only used by a test that re-opens our STEP file in OpenCascade to prove it is valid
+build123d==0.13.0

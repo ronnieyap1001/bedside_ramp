@@ -1,23 +1,24 @@
-"""Web configurator: adjust parameters, preview in 3D, export the production package.
+"""Web configurator API: adjust parameters, preview in 3D, export the production package.
 
-Run:  uvicorn app.main:app --reload     then open http://127.0.0.1:8000
+On Vercel the page in public/ is served by the CDN and this FastAPI app handles /api/*.
+Locally:  uvicorn app.main:app --reload   then open http://127.0.0.1:8000
 """
 from __future__ import annotations
 
+import os
 import tempfile
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 from ramp.export import export_all, prepare
 from ramp.geometry import DesignError
-from ramp.model3d import web_meshes
+from ramp.mesh import web_meshes
 from ramp.params import RampParams
 
-STATIC = Path(__file__).parent / "static"
-OUT = Path(tempfile.gettempdir()) / "ramp_exports"
+PUBLIC = Path(__file__).resolve().parent.parent / "public"
+OUT = Path(tempfile.gettempdir()) / "ramp_exports"   # /tmp is the only writable folder on Vercel
 
 app = FastAPI(title="Bedside Ramp Configurator")
 
@@ -62,4 +63,8 @@ def export(params: RampParams):
     return FileResponse(res.zip_path, media_type="application/zip", filename=res.zip_path.name)
 
 
-app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
+# Local development only: on Vercel the CDN serves public/ itself.
+if not os.environ.get("VERCEL") and PUBLIC.is_dir():
+    from fastapi.staticfiles import StaticFiles
+
+    app.mount("/", StaticFiles(directory=PUBLIC, html=True), name="public")

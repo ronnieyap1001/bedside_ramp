@@ -2,43 +2,59 @@
 
 Change the ramp's parameters in a browser and get everything a supplier needs to quote and build it:
 
-| Output | Files |
-|---|---|
-| 3D model | `3d/ramp_assembly.step` (opens in Rhino, Fusion, SolidWorks), `.stl`, `.glb` |
-| Mechanical drawings | `drawings/drawing_set_A3.pdf`: general arrangement with dimensions (third-angle), isometric + exploded view with balloons, parts list and assembly sequence, one detail sheet per part with hole table, nesting layout. Also `assembly_A3.dxf`. |
-| CNC cut files | `cnc/P*.dxf`: one 1:1 DXF per part, plus `nesting_sheet_NN.dxf` laid out on stock sheets |
-| BOM | `bom/bom.xlsx` (BOM, Summary, Parameters tabs) and `bom/bom.csv` |
-| Re-run record | `params.json`: the exact inputs, so any order can be regenerated |
+## How to use it (no installing anything)
 
-The ordering platform is **not** built yet. The web app here is the internal design tool it will sit on.
+1. **Open the link** to the online tool in any browser (Mac, Windows, iPad).
+2. **Change the numbers** on the left: length, height, width, plywood thickness, window, cleats…
+   The 3D model, the key figures (slope, walkway width, sheets needed) and the parts list update by themselves.
+   - A **yellow note** is advice (for example "walkway is narrow").
+   - A **red note** means the design can't be made (for example "too steep"); the Export button is greyed out until you fix it.
+3. Drag the 3D model with the mouse to turn it; the **Exploded** button pulls the parts apart.
+4. Click **Export package (ZIP)** and wait about 20–30 seconds. A ZIP file downloads.
+5. Double-click the ZIP to unpack it. Inside:
 
-## Quick start
+| Folder | What it is | Who it's for |
+|---|---|---|
+| `drawings/drawing_set_A3.pdf` | Full drawing set: overall views with dimensions, exploded view with parts list and assembly steps, one page per part with hole positions, sheet layout | You and the supplier: check it, print it |
+| `cnc/` | Cutting files (DXF), one per part plus the parts laid out on plywood sheets | **The CNC supplier** |
+| `bom/bom.xlsx` | Bill of materials: every part, size, quantity, screws, carpet, glue | You (ordering) and the supplier (quoting) |
+| `3d/` | 3D model: `.3dm` (opens directly in **Rhino**), `.step` (any CAD program), `.stl`, `.glb` | Rhino review, renders |
+| `params.json` | The exact settings, so the same ramp can be made again later | Keep with the order |
+
+**To send to your supplier:** the `cnc/` folder, `drawing_set_A3.pdf` and `bom.xlsx`.
+
+Tip: **Save params** downloads your current settings; **Load params** brings them back later.
+
+## For developers
+
+Run it on your own computer:
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
 
 ```bash
 uvicorn app.main:app --reload
 ```
 
-Open http://127.0.0.1:8000. Change any value; the 3D view, figures, warnings and BOM update live. **Export package (ZIP)** takes about 30 s, most of it rendering the PDF drawings.
-
-Command line, without the UI:
+Then open http://127.0.0.1:8000. Command line, without the web page:
 
 ```bash
 python -m ramp export --params presets/default.json --out out
 ```
 
-```bash
-python -m ramp export --set width=400 height=550 window=left --out out
-```
-
-Tests (the full export test takes about 30 s):
+Tests (`build123d` from `requirements-dev.txt` is only used to double-check the STEP file in OpenCascade):
 
 ```bash
 python -m pytest -q
 ```
+
+### Deployment (Vercel)
+- `app/main.py` is the FastAPI app (Vercel detects it automatically). It serves `/api/schema`, `/api/preview` and `/api/export`.
+- `public/` holds the web page, which Vercel serves from its CDN.
+- `vercel.json` allows exports up to 300 s and keeps tests/presets out of the function.
+- `requirements.txt` holds only the light runtime libraries (~220 MB installed; Vercel's limit is 500 MB). The 3D engine is our own: every part is a flat profile extruded to thickness, so we write STEP, 3DM, STL and GLB ourselves. A full CAD kernel such as OpenCascade (~380 MB) is not needed.
+- A Vercel response can be at most 4.5 MB; the export ZIP is about 3 MB, and a test checks it stays under 4 MB.
 
 ## The design
 
@@ -87,13 +103,18 @@ Part DXFs are drawn **pocket face up**, origin at the part's lower-left corner, 
 ```
 ramp/params.py     all parameters (ranges, defaults, UI groups) + derived values + design checks
 ramp/geometry.py   pure 2D geometry, the single source of truth
-ramp/model3d.py    build123d (OpenCascade) solids → STEP / STL / GLB / web meshes
+ramp/solids.py     parts as prisms (2D region × thickness); side panels = 2 layers (dados)
+ramp/mesh.py       triangle meshes, STL + GLB writers, web viewer meshes
+ramp/step_writer.py exact STEP AP214 (planes + cylinders), coloured, named per part
+ramp/rhino.py      native Rhino .3dm (extrusions with exact arcs, layers per material)
+ramp/hlr.py        hidden-line projection for the drawings (depth buffer)
+ramp/model3d.py    3D export entry point
 ramp/cnc.py        per-part DXF, sheet nesting (MaxRects)
 ramp/bom.py        BOM lines, summary, CSV + XLSX
 ramp/drawings.py   A3 drawing sheets (hidden-line projection, dimensions, title block) → DXF + PDF
 ramp/export.py     runs everything, writes the folder + ZIP
 app/main.py        FastAPI: /api/schema, /api/preview, /api/export
-app/static/        configurator UI (Three.js viewer)
+public/            configurator web page (Three.js viewer)
 ```
 
 To add a parameter, add a `Field` in `params.py` (with `json_schema_extra` for the UI group/step/unit) and use it in `geometry.py`. The UI form builds itself from the schema.

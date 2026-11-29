@@ -1,21 +1,55 @@
+import importlib.util
 import zipfile
 
 import ezdxf
 import pytest
-from build123d import import_step
+import rhino3dm
+from shapely.geometry import Polygon
 
-from ramp.bom import build_bom
-from ramp.cnc import nest
 from ramp.export import export_all, prepare
+from ramp.mesh import loop_points, mesh_volume
 from ramp.params import RampParams
 
+VARIANTS = [{}, dict(side_lip=40, include_base=False, window="left"), dict(dado_depth=0, width=400)]
 
-def test_no_interference_between_parts():
-    _, parts, _, _ = prepare(RampParams())
-    for i in range(len(parts)):
-        for j in range(i + 1, len(parts)):
-            r = parts[i].solid & parts[j].solid
-            assert r is None or r.volume < 0.5, (parts[i].code, parts[j].code)
+
+def _region(pr):
+    poly = Polygon(loop_points(pr.outer))
+    for h in pr.holes:
+        poly = poly.difference(Polygon(loop_points(h)))
+    return poly
+
+
+@pytest.mark.parametrize("kw", VARIANTS)
+def test_no_interference_between_parts(kw):
+    _, parts, _, _ = prepare(RampParams(**kw))
+    items = [(pt.code, pr, _region(pr)) for pt in parts for pr in pt.prisms]
+    for i, (ca, a, ra) in enumerate(items):
+        for cb, b, rb in items[i + 1:]:
+            if ca == cb:
+                continue
+            dy = min(a.y1, b.y1) - max(a.y0, b.y0)
+            if dy > 1e-6:
+                assert ra.intersection(rb).area * dy < 0.5, (ca, cb)
+
+
+@pytest.mark.parametrize("kw", VARIANTS)
+def test_meshes_are_closed_and_match_volume(kw):
+    _, parts, _, _ = prepare(RampParams(**kw))
+    for pt in parts:
+        assert mesh_volume(*pt.mesh()) == pytest.approx(pt.volume, rel=2e-3), pt.code
+
+
+def test_side_panel_volume_matches_flat_part():
+    design, parts, _, _ = prepare(RampParams())
+    p = design.params
+    side = next(pt for pt in parts if pt.code == "P1-R")
+    flat = next(f for f in design.flats if f.code == "P1-R")
+    pockets = sum(Polygon(pk).area for pk in flat.pockets)          # pockets do not overlap
+    holes_in_pockets = len(flat.holes) * 3.14159 * (p.screw_hole_dia / 2) ** 2 * p.dado_depth
+    expected = flat.area_m2 * 1e6 * p.thickness - len(flat.holes) * 3.14159 * (p.screw_hole_dia / 2) ** 2 * p.thickness \
+        - pockets * p.dado_depth + holes_in_pockets
+    assert side.volume == pytest.approx(expected, rel=3e-3)
 
 
 def test_bom_counts():
@@ -53,13 +87,33 @@ def test_nesting_places_everything_without_overlap():
 def test_full_export(tmp_path):
     res = export_all(RampParams(width=400), tmp_path)
     names = zipfile.ZipFile(res.zip_path).namelist()
-    for required in ["3d/ramp_assembly.step", "3d/ramp_assembly.glb", "bom/bom.xlsx", "bom/bom.csv",
-                     "drawings/drawing_set_A3.pdf", "drawings/assembly_A3.dxf", "cnc/P2_deck.dxf",
-                     "cnc/nesting_sheet_01.dxf", "params.json"]:
+    for required in ["3d/ramp_assembly.step", "3d/ramp_assembly.3dm", "3d/ramp_assembly.glb", "3d/ramp_assembly.stl",
+                     "bom/bom.xlsx", "bom/bom.csv", "drawings/drawing_set_A3.pdf", "drawings/assembly_A3.dxf",
+                     "cnc/P2_deck.dxf", "cnc/nesting_sheet_01.dxf", "params.json"]:
         assert required in names
+    # Vercel responses are limited to 4.5 MB
+    assert res.zip_path.stat().st_size < 4_000_000
     for f in res.files:
         if f.suffix == ".dxf":
             assert not ezdxf.readfile(f).audit().has_errors, f
-    step = import_step(res.folder / "3d" / "ramp_assembly.step")
-    ply = sum(s.volume for s in step.solids())
-    assert ply > 0
+    model = rhino3dm.File3dm.Read(str(res.folder / "3d" / "ramp_assembly.3dm"))
+    objs = list(model.Objects)
+    assert len(objs) == sum(len(pt.prisms) for pt in prepare(RampParams(width=400))[1])
+    assert all(o.Geometry.IsSolid for o in objs)
+
+
+@pytest.mark.skipif(importlib.util.find_spec("build123d") is None, reason="OpenCascade (dev only) not installed")
+def test_step_reimports_as_valid_solids(tmp_path):
+    from build123d import import_step
+
+    from ramp.step_writer import write_step
+    for kw in VARIANTS:
+        _, parts, _, _ = prepare(RampParams(**kw))
+        path = tmp_path / "t.step"
+        write_step(parts, path)
+        solids = import_step(path).solids()
+        expected = [pr.volume for pt in parts for pr in pt.prisms]
+        assert len(solids) == len(expected)
+        for s, v in zip(solids, expected):
+            assert s.is_valid
+            assert s.volume == pytest.approx(v, rel=1e-3)
