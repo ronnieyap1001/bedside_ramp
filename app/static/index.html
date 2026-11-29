@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ramp Configurator</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">▲</span>
+      <div>
+        <h1>Bedside Ramp Configurator</h1>
+        <p class="sub">Adjust the parameters, check the model, export drawings, CNC files and BOM.</p>
+      </div>
+    </div>
+    <div class="actions">
+      <span id="config-id" class="pill" title="Configuration ID">—</span>
+      <label class="btn ghost" title="Load a params.json file">
+        Load params<input id="load" type="file" accept="application/json" hidden>
+      </label>
+      <button id="save" class="btn ghost" type="button">Save params</button>
+      <button id="reset" class="btn ghost" type="button">Reset</button>
+      <button id="export" class="btn primary" type="button">Export package (ZIP)</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="panel" id="form" aria-label="Parameters"></aside>
+
+    <section class="stage">
+      <div class="viewer" id="viewer">
+        <div class="viewer-tools">
+          <button id="explode" class="chip" type="button" aria-pressed="false">Exploded</button>
+          <button id="fit" class="chip" type="button">Fit view</button>
+          <button id="view-side" class="chip" type="button">Side</button>
+          <button id="view-iso" class="chip" type="button">Iso</button>
+        </div>
+        <div id="busy" class="busy" hidden>Updating…</div>
+      </div>
+
+      <div class="kpis" id="kpis"></div>
+      <div id="messages" class="messages" aria-live="polite"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Bill of materials</h2>
+          <span class="muted" id="bom-note"></span>
+        </div>
+        <div class="table-wrap">
+          <table id="bom">
+            <thead><tr><th>#</th><th>Part</th><th>Description</th><th>Material</th><th>Spec</th><th class="num">L</th><th class="num">W</th><th class="num">Qty</th><th>Total</th><th>Operations</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
