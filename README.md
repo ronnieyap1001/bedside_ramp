@@ -1,10 +1,12 @@
 # Bedside Dog Ramp: Parametric Design & Production Package
 
-Change the ramp's parameters in a browser and get everything a supplier needs to quote and build it:
+Change the ramp's parameters in a browser and get everything a supplier needs to quote and build it.
+
+**Live tool: https://bedside-ramp.vercel.app** (works on any computer or tablet; nothing to install)
 
 ## How to use it (no installing anything)
 
-1. **Open the link** to the online tool in any browser (Mac, Windows, iPad).
+1. **Open https://bedside-ramp.vercel.app** in any browser (Mac, Windows, iPad).
 2. **Change the numbers** on the left: length, height, width, plywood thickness, window, cleats…
    The 3D model, the key figures (slope, walkway width, sheets needed) and the parts list update by themselves.
    - A **yellow note** is advice (for example "walkway is narrow").
@@ -54,7 +56,9 @@ python -m pytest -q
 - `public/` holds the web page, which Vercel serves from its CDN.
 - `vercel.json` allows exports up to 300 s and keeps tests/presets out of the function.
 - `requirements.txt` holds only the light runtime libraries (~220 MB installed; Vercel's limit is 500 MB). The 3D engine is our own: every part is a flat profile extruded to thickness, so we write STEP, 3DM, STL and GLB ourselves. A full CAD kernel such as OpenCascade (~380 MB) is not needed.
-- A Vercel response can be at most 4.5 MB; the export ZIP is about 3 MB, and a test checks it stays under 4 MB.
+- A Vercel response can be at most 4.5 MB; the export ZIP is about 2–3 MB, and a test checks it stays under 4 MB.
+- Vercel has no system fonts; `drawings.ensure_fonts()` registers matplotlib's DejaVu fonts so drawing text renders.
+- The project `bedside-ramp` deploys automatically from this repository's default branch on every push.
 
 ## The design
 

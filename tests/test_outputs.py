@@ -117,3 +117,14 @@ def test_step_reimports_as_valid_solids(tmp_path):
         for s, v in zip(solids, expected):
             assert s.is_valid
             assert s.volume == pytest.approx(v, rel=1e-3)
+
+
+def test_text_renders_without_system_fonts(tmp_path):
+    """Servers like Vercel have no system fonts; drawings must still have readable text."""
+    from ezdxf.fonts import fonts as ezfonts
+
+    from ramp.drawings import iso_sheet, render_pdf
+    ezfonts.font_manager.clear()
+    design, parts, _, bom = prepare(RampParams())
+    render_pdf([iso_sheet(design, parts, bom, 1, 1)], tmp_path / "t.pdf")
+    assert ezfonts.font_manager.fallback_font_name() == "DejaVuSans.ttf"

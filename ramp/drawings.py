@@ -445,7 +445,18 @@ def nesting_sheet(design: Design, nesting: Nesting, si: int, n: int, total: int)
 # Rendering
 # ----------------------------------------------------------------------------
 
+def ensure_fonts() -> None:
+    """Make sure ezdxf can draw text. Servers such as Vercel have no system fonts, which makes
+    every text render as an empty box; matplotlib ships DejaVu fonts, so register those."""
+    from ezdxf.fonts import fonts as ezfonts
+    fm = ezfonts.font_manager
+    if not fm.has_font("DejaVuSans.ttf"):
+        fm.scan_all([os.path.join(os.path.dirname(matplotlib.__file__), "mpl-data", "fonts", "ttf")])
+        fm._fallback_font_name = ""     # let ezdxf pick DejaVu Sans as its fallback
+
+
 def render_pdf(sheets: list[Sheet], path: Path) -> None:
+    ensure_fonts()
     cfg = Configuration(background_policy=BackgroundPolicy.WHITE, color_policy=ColorPolicy.BLACK,
                         line_policy=LinePolicy.ACCURATE, lineweight_scaling=1.0, min_lineweight=0.12)
     with PdfPages(path) as pdf:
