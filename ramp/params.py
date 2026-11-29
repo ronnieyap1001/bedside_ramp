@@ -1,8 +1,14 @@
-"""Design parameters for the bedside dog ramp.
+"""Design parameters for the modular 3-block dog ramp (solid-wood cabinets).
+
+Blocks (standing at the floor end, facing the bed):
+    A  front wedge   on the floor, height = lower_height
+    B  rear box      on the floor, height = lower_height, behind A
+    C  top wedge     stacked on B, from lower_height up to height (bed height)
 
 All dimensions are in millimetres. Every value the customer (or you) can change
 lives here, with its allowed range, so the web UI, the CLI and the export
-pipeline all share one definition.
+pipeline all share one definition. Timber-derived sizes (housing depth, pins,
+plates, pads) are calculated from the board thickness, not set one by one.
 """
 from __future__ import annotations
 
@@ -13,6 +19,13 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+# density in g/cm3 (air-dry, approx.) for weight estimates
+SPECIES = {"Oak": 0.71, "Beech": 0.72, "Ash": 0.68, "Walnut": 0.64, "Teak": 0.66, "Rubberwood": 0.60, "Pine": 0.50}
+NOSE = 3.0          # thickness of the floor tip of each slope board (mm)
+DADO_END_GAP = 0.5  # cross panels stop this far short of the housing bottom
+PAD = (16.0, 3.0)   # anti-slip foot pad diameter, thickness
+PLATE = (40.0, 60.0, 2.5)   # hook plate width (across), height, recess depth
 
 
 def _ui(group: str, step: float = 1, unit: str = "mm", label: str | None = None):
@@ -28,77 +41,85 @@ class RampParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # --- Overall size --------------------------------------------------
-    length: float = Field(1500, ge=600, le=2400, description="Overall footprint length (floor tip to bed end)",
-                          json_schema_extra=_ui("Overall size", 10, label="Length"))
-    height: float = Field(600, ge=200, le=1000, description="Height of the landing top (plywood surface, without carpet)",
-                          json_schema_extra=_ui("Overall size", 10, label="Height"))
-    width: float = Field(200, ge=150, le=800, description="Overall width, outside of side panel to outside of side panel",
+    height: float = Field(600, ge=300, le=1000, description="Bed height: top of the upper landing (wood surface)",
+                          json_schema_extra=_ui("Overall size", 10, label="Bed height"))
+    lower_height: float = Field(300, ge=150, le=600,
+                                description="Height of the front wedge (A) and the rear box (B)",
+                                json_schema_extra=_ui("Overall size", 10, label="Lower block height"))
+    width: float = Field(400, ge=250, le=800, description="Overall width, outside of side panel to outside of side panel",
                          json_schema_extra=_ui("Overall size", 10, label="Width"))
-    landing_length: float = Field(250, ge=100, le=800, description="Flat landing length at the bed end",
-                                  json_schema_extra=_ui("Overall size", 10, label="Landing length"))
 
-    # --- Material & joinery -------------------------------------------
-    thickness: float = Field(20, ge=9, le=30, description="Plywood sheet thickness",
-                             json_schema_extra=_ui("Material & joinery", 0.5, label="Plywood thickness"))
-    material: str = Field("Birch plywood", description="Sheet material name for the BOM",
-                          json_schema_extra=_ui("Material & joinery", unit="", label="Sheet material"))
-    dado_depth: float = Field(6, ge=0, le=12, description="Depth of the housing (dado) pockets in the side panels; 0 = plain butt joints",
-                              json_schema_extra=_ui("Material & joinery", 0.5, label="Dado depth"))
-    dado_clearance: float = Field(0.3, ge=0, le=1.5, description="Extra pocket width over sheet thickness for fit",
-                                  json_schema_extra=_ui("Material & joinery", 0.05, label="Dado clearance"))
-    side_lip: float = Field(0, ge=0, le=60, description="How far the side panels stand proud above the walking surface (side rail)",
-                            json_schema_extra=_ui("Material & joinery", 1, label="Side rail lip"))
-    include_base: bool = Field(True, description="Floor panel inside the cubby",
-                               json_schema_extra=_ui("Material & joinery", unit="", label="Cubby floor panel"))
-    screw_spacing: float = Field(150, ge=60, le=400, description="Max spacing of screws along each joint",
-                                 json_schema_extra=_ui("Material & joinery", 5, label="Screw spacing"))
-    screw_hole_dia: float = Field(4, ge=2, le=8, description="Pilot hole diameter drilled by the CNC in the side panels",
-                                  json_schema_extra=_ui("Material & joinery", 0.5, label="Pilot hole Ø"))
+    # --- Blocks ---------------------------------------------------------
+    front_length: float = Field(750, ge=300, le=1500, description="Front wedge (A): length on the floor",
+                                json_schema_extra=_ui("Blocks", 10, label="Front wedge length"))
+    front_flat: float = Field(150, ge=0, le=600, description="Front wedge (A): flat top length. 0 = triangle",
+                              json_schema_extra=_ui("Blocks", 5, label="Front wedge top flat"))
+    rear_length: float = Field(750, ge=300, le=1500, description="Rear box (B) and top wedge (C): length",
+                               json_schema_extra=_ui("Blocks", 10, label="Rear block length"))
+    top_flat: float = Field(150, ge=0, le=600, description="Top wedge (C): flat landing at bed height. 0 = triangle",
+                            json_schema_extra=_ui("Blocks", 5, label="Top wedge top flat"))
+    side_lip: float = Field(15, ge=0, le=50, description="Side rails: how far the side panels stand above the walking surface",
+                            json_schema_extra=_ui("Blocks", 1, label="Side rail height"))
 
-    # --- Side window ----------------------------------------------------
-    window: Literal["both", "left", "right", "none"] = Field("both", description="Which side panels get the cubby window",
-                                                             json_schema_extra=_ui("Side window", unit="", label="Window on"))
-    window_margin: float = Field(40, ge=15, le=200, description="Solid border between the window and the inner panels",
-                                 json_schema_extra=_ui("Side window", 5, label="Window border"))
-    window_radius: float = Field(25, ge=0, le=100, description="Corner radius of the window",
-                                 json_schema_extra=_ui("Side window", 1, label="Window corner radius"))
+    # --- Timber ---------------------------------------------------------
+    species: Literal["Oak", "Beech", "Ash", "Walnut", "Teak", "Rubberwood", "Pine"] = Field(
+        "Oak", description="Solid wood species (edge-glued solid panels)", json_schema_extra=_ui("Timber", unit="", label="Wood species"))
+    thickness: Literal[15, 18, 20, 22, 26] = Field(
+        18, description="Board thickness for all panels (standard edge-glued panel sizes)",
+        json_schema_extra=_ui("Timber", label="Board thickness"))
+    finish: str = Field("Hardwax oil, clear", description="Surface finish for the BOM and drawings",
+                        json_schema_extra=_ui("Timber", unit="", label="Finish"))
 
-    # --- Traction & finish --------------------------------------------
-    cleat_spacing: float = Field(150, ge=60, le=400, description="Spacing of the traction cleats along the slope",
-                                 json_schema_extra=_ui("Traction & finish", 5, label="Cleat spacing"))
-    cleat_width: float = Field(20, ge=8, le=40, description="Cleat width (along the slope)",
-                               json_schema_extra=_ui("Traction & finish", 1, label="Cleat width"))
-    cleat_height: float = Field(8, ge=4, le=20, description="Cleat height above the carpet",
-                                json_schema_extra=_ui("Traction & finish", 1, label="Cleat height"))
-    cleat_material: str = Field("Pine strip", description="Cleat stock for the BOM",
-                                json_schema_extra=_ui("Traction & finish", unit="", label="Cleat material"))
-    carpet_thickness: float = Field(6, ge=2, le=15, description="Carpet pile thickness",
-                                    json_schema_extra=_ui("Traction & finish", 0.5, label="Carpet thickness"))
-    carpet_allowance: float = Field(50, ge=0, le=200, description="Extra carpet length for wrapping/trimming",
-                                    json_schema_extra=_ui("Traction & finish", 5, label="Carpet allowance"))
+    # --- Anti-slip tread ----------------------------------------------
+    tread: Literal["rubber strips", "grooves", "wooden cleats", "none"] = Field(
+        "rubber strips", description="Rubber strips glued into routed grooves, plain grooves, glued-on cleats, or none",
+        json_schema_extra=_ui("Anti-slip tread", unit="", label="Tread style"))
+    tread_pitch: float = Field(50, ge=25, le=150, description="Centre-to-centre spacing of the strips / grooves / cleats",
+                               json_schema_extra=_ui("Anti-slip tread", 5, label="Spacing"))
+    tread_width: float = Field(20, ge=6, le=40, description="Width of each strip / groove / cleat (along the slope)",
+                               json_schema_extra=_ui("Anti-slip tread", 1, label="Width"))
+    tread_depth: float = Field(3, ge=1, le=10, description="Groove depth (= rubber strip thickness), or cleat height",
+                               json_schema_extra=_ui("Anti-slip tread", 0.5, label="Depth / height"))
+    tread_on_flats: bool = Field(True, description="Also put the tread on the flat landings",
+                                 json_schema_extra=_ui("Anti-slip tread", unit="", label="Tread on landings"))
+
+    # --- Cabinet openings -------------------------------------------------
+    opening_side: Literal["right", "left", "both", "none"] = Field(
+        "right", description="Which long side gets the cabinet openings (right = right hand, facing the bed)",
+        json_schema_extra=_ui("Cabinet openings", unit="", label="Opening side"))
+    opening_margin: float = Field(35, ge=15, le=150, description="Solid border between the opening and the inner panels",
+                                  json_schema_extra=_ui("Cabinet openings", 5, label="Border"))
+    opening_radius: float = Field(30, ge=0, le=100, description="Corner radius of the openings",
+                                  json_schema_extra=_ui("Cabinet openings", 1, label="Corner radius"))
+
+    # --- Locking & feet --------------------------------------------------
+    hook_plates: bool = Field(True, description="Lock the front wedge to the box with 2 pairs of recessed hook plates",
+                              json_schema_extra=_ui("Locking & feet", unit="", label="Hook plates A to B"))
+    foot_pads: bool = Field(True, description="3 mm anti-slip pads under the front wedge and the box",
+                            json_schema_extra=_ui("Locking & feet", unit="", label="Anti-slip foot pads"))
 
     # --- CNC & nesting -------------------------------------------------
-    sheet_length: float = Field(2440, ge=1000, le=3200, description="Stock sheet length",
-                                json_schema_extra=_ui("CNC & nesting", 10, label="Sheet length"))
-    sheet_width: float = Field(1220, ge=600, le=2100, description="Stock sheet width",
-                               json_schema_extra=_ui("CNC & nesting", 10, label="Sheet width"))
-    sheet_margin: float = Field(10, ge=0, le=50, description="Unused border around each sheet",
-                                json_schema_extra=_ui("CNC & nesting", 1, label="Sheet edge margin"))
+    sheet_length: float = Field(2440, ge=1000, le=3200, description="Stock panel length (grain direction)",
+                                json_schema_extra=_ui("CNC & nesting", 10, label="Stock panel length"))
+    sheet_width: float = Field(1220, ge=300, le=2100, description="Stock panel width",
+                               json_schema_extra=_ui("CNC & nesting", 10, label="Stock panel width"))
+    sheet_margin: float = Field(10, ge=0, le=50, description="Unused border around each stock panel",
+                                json_schema_extra=_ui("CNC & nesting", 1, label="Panel edge margin"))
     part_gap: float = Field(12, ge=4, le=50, description="Gap between nested parts (cutter Ø + allowance)",
                             json_schema_extra=_ui("CNC & nesting", 1, label="Part gap"))
+    keep_grain: bool = Field(True, description="Keep every part's grain along the stock panel length (no 90° rotation)",
+                             json_schema_extra=_ui("CNC & nesting", unit="", label="Keep grain direction"))
 
     # --- Costing (optional) -------------------------------------------
-    price_sheet: float = Field(0, ge=0, description="Price per plywood sheet (0 = no costing)",
-                               json_schema_extra=_ui("Costing", 1, unit="$", label="Price / sheet"))
-    price_carpet_m2: float = Field(0, ge=0, description="Carpet price per m²",
-                                   json_schema_extra=_ui("Costing", 0.5, unit="$", label="Carpet / m²"))
-    price_cleat_m: float = Field(0, ge=0, description="Cleat stock price per metre",
-                                 json_schema_extra=_ui("Costing", 0.1, unit="$", label="Cleat / m"))
-    price_screw: float = Field(0, ge=0, description="Price per screw",
-                               json_schema_extra=_ui("Costing", 0.01, unit="$", label="Screw each"))
+    price_sheet: float = Field(0, ge=0, description="Price per stock panel (0 = no costing)",
+                               json_schema_extra=_ui("Costing", 1, unit="$", label="Price / stock panel"))
+    price_rubber_m: float = Field(0, ge=0, description="Rubber strip price per metre",
+                                  json_schema_extra=_ui("Costing", 0.1, unit="$", label="Rubber strip / m"))
+    price_hardware: float = Field(0, ge=0, description="Price of one hardware set (pins, hook plates, pads, screws)",
+                                  json_schema_extra=_ui("Costing", 0.5, unit="$", label="Hardware set"))
 
     # --- Identification -------------------------------------------------
-    project_name: str = Field("Bedside Dog Ramp", json_schema_extra=_ui("Identification", unit="", label="Project name"))
+    project_name: str = Field("Modular Dog Ramp", json_schema_extra=_ui("Identification", unit="", label="Project name"))
     drawn_by: str = Field("", json_schema_extra=_ui("Identification", unit="", label="Drawn by"))
     revision: str = Field("A", json_schema_extra=_ui("Identification", unit="", label="Revision"))
 
@@ -111,80 +132,105 @@ class RampParams(BaseModel):
 
 
 @dataclass
+class Wedge:
+    """Slope geometry of one wedge block (local coordinates: x along, z up, origin at the toe)."""
+    length: float
+    height: float
+    flat: float              # 0 = triangle
+    x_anchor: float          # where the slope's top line reaches the top
+    angle_rad: float
+
+    @property
+    def angle_deg(self) -> float:
+        return math.degrees(self.angle_rad)
+
+    @property
+    def triangle(self) -> bool:
+        return self.flat <= 0
+
+
+@dataclass
 class Derived:
     """Values computed from the parameters (shared by every module)."""
-
-    angle_rad: float
-    angle_deg: float
-    run: float                 # horizontal run of the slope (length - landing)
-    tip_offset: float          # the deck top line meets the floor this far before x=0 (nose is square cut)
-    inner_width: float         # clear width between side panels
-    panel_span: float          # length of cross panels (into the dados)
-    deck_low_s: float          # distance along slope where the deck starts
-    deck_high_s: float         # distance along slope where the deck ends (at the landing)
-    deck_length: float
-    finished_height: float     # height incl. carpet
+    t: float                 # board thickness
+    dado: float              # housing depth
+    clearance: float
+    insert: float            # how far cross panels go into the housings
+    h1: float                # lower block height
+    h2: float                # top wedge height
+    inner_width: float
+    span: float              # cross panel length across the width
+    front: Wedge
+    top: Wedge
+    overall_length: float
+    finished_height: float
+    box_interior: tuple[float, float, float]
+    pin_dia: float
+    pin_length: float
+    pin_hole_depth: float    # blind hole in the box lid
+    density: float
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
+    @property
+    def angle_deg(self) -> float:      # steepest slope (for summaries)
+        return max(self.front.angle_deg, self.top.angle_deg)
 
-DADO_END_GAP = 0.5  # cross panels stop this far short of the pocket bottom
+
+def _wedge(length: float, height: float, flat: float) -> Wedge:
+    x_anchor = length - flat if flat > 0 else length
+    a = math.atan2(height - NOSE, x_anchor) if x_anchor > 0 else math.pi / 2
+    return Wedge(length, height, flat, x_anchor, a)
 
 
 def derive(p: RampParams) -> Derived:
-    run = p.length - p.landing_length
-    t = p.thickness
-    # The deck's lower end is cut square to the deck, so its top edge starts at
-    # x_off = t*cos²a/sin(a) along the virtual floor line. Solve so that the real
-    # footprint (x = 0 .. length) matches the requested length exactly.
-    x_off = 0.0
-    a = math.atan2(p.height, run) if run > 0 else math.pi / 2
-    for _ in range(50):
-        a = math.atan2(p.height, run + x_off) if run > 0 else math.pi / 2
-        x_off = t * math.cos(a) ** 2 / math.sin(a)
+    t = float(p.thickness)
+    dado = round(t / 3 * 2) / 2                       # ~1/3 of the board, to 0.5 mm
+    ins = dado - DADO_END_GAP
+    h1 = p.lower_height
+    h2 = p.height - h1
     inner = p.width - 2 * t
-    span = inner + 2 * max(p.dado_depth - DADO_END_GAP, 0)
-    low = t / math.tan(a)
-    high = (run + x_off) / math.cos(a)
+    pin_dia = 8.0 if t < 18 else 10.0
+    pin_len = 30.0
+    pin_depth = t - 4
     d = Derived(
-        angle_rad=a,
-        angle_deg=math.degrees(a),
-        run=run,
-        tip_offset=x_off,
-        inner_width=inner,
-        panel_span=span,
-        deck_low_s=low,
-        deck_high_s=high,
-        deck_length=high - low,
-        finished_height=p.height + p.carpet_thickness,
+        t=t, dado=dado, clearance=0.3, insert=ins, h1=h1, h2=h2, inner_width=inner, span=inner + 2 * ins,
+        front=_wedge(p.front_length, h1, p.front_flat), top=_wedge(p.rear_length, h2, p.top_flat),
+        overall_length=p.front_length + p.rear_length,
+        finished_height=p.height + (PAD[1] if p.foot_pads else 0.0),
+        box_interior=(p.rear_length - 2 * t, inner, h1 - 2 * t),
+        pin_dia=pin_dia, pin_length=pin_len, pin_hole_depth=pin_depth, density=SPECIES[p.species],
     )
     _check(p, d)
     return d
 
 
 def _check(p: RampParams, d: Derived) -> None:
-    t = p.thickness
-    if d.run <= 0:
-        d.errors.append("Landing length must be shorter than the overall length.")
-        return
-    if p.dado_depth >= t * 0.6:
-        d.errors.append(f"Dado depth {p.dado_depth:g} mm leaves too little side panel ({t:g} mm sheet). Keep it under {t*0.6:.1f} mm.")
-    if d.inner_width < 80:
-        d.errors.append(f"Clear width between sides is only {d.inner_width:.0f} mm. Increase the width.")
-    if p.landing_length < t * 3:
-        d.errors.append(f"Landing must be at least {t*3:.0f} mm long.")
-    if d.angle_deg > 35:
-        d.errors.append(f"Slope is {d.angle_deg:.1f}°, too steep for a dog ramp (max 35°). Increase the length or lower the height.")
-    elif d.angle_deg > 28:
-        d.warnings.append(f"Slope is {d.angle_deg:.1f}°. Small or senior dogs manage best under ~25°.")
+    t = d.t
+    if d.h2 < 150:
+        d.errors.append(f"The top wedge is only {d.h2:.0f} mm tall. Raise the bed height or lower the lower block "
+                        f"(at least 150 mm each).")
+    for name, w, flat_key in (("front wedge", d.front, "front_flat"), ("top wedge", d.top, "top_flat")):
+        if 0 < w.flat < 3 * t:
+            d.errors.append(f"The {name} top flat must be 0 (triangle) or at least {3 * t:.0f} mm.")
+        if w.x_anchor < 150:
+            d.errors.append(f"The {name} slope is only {w.x_anchor:.0f} mm long. Make the block longer or the top flat shorter.")
+        elif w.angle_deg > 38:
+            d.errors.append(f"The {name} slope is {w.angle_deg:.1f}°, too steep (max 38°). Make it longer or lower.")
+        elif w.angle_deg > 30:
+            d.warnings.append(f"The {name} slope is {w.angle_deg:.1f}°. Small or senior dogs manage best under ~30°.")
     if d.inner_width < 300:
         d.warnings.append(f"Walkway is {d.inner_width:.0f} mm wide. Under ~300 mm suits small dogs only.")
-    if p.cleat_spacing < p.cleat_width * 3:
-        d.warnings.append("Cleats are very close together; consider a larger spacing.")
-    if p.window != "none" and d.inner_width > 0:
-        # the window is checked properly in geometry; this is a quick sanity check
-        if p.height < 2 * (t + p.window_margin) + 60:
-            d.warnings.append("Ramp is too low for a useful window; the window may be omitted.")
+    if d.box_interior[2] < 200:
+        d.warnings.append(f"Box interior is only {d.box_interior[2]:.0f} mm high: storage, or very small dogs.")
+    if p.tread in ("rubber strips", "grooves"):
+        if p.tread_width >= p.tread_pitch:
+            d.errors.append("Tread width must be smaller than the tread spacing.")
+        if p.tread_depth > t / 4:
+            d.errors.append(f"Groove depth {p.tread_depth:g} mm is too deep for {t:g} mm boards (max {t / 4:g} mm).")
+    elif p.tread == "wooden cleats" and p.tread_width >= p.tread_pitch:
+        d.errors.append("Cleat width must be smaller than the cleat spacing.")
+    # part sizes versus the stock panel are checked in geometry.build_design (real part sizes)
 
 
 def load_params(path) -> RampParams:

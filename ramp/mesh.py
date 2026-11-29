@@ -4,13 +4,13 @@ from __future__ import annotations
 import json
 import struct
 
+import math
+
 import mapbox_earcut as earcut
 import numpy as np
 
-import math
-
-from .geometry import bulge_arc
-from .solids import COLORS, Prism, SolidPart, loop_area
+from .geom2d import bulge_arc, loop_area
+from .solids import COLORS, Prism, SolidPart
 
 
 def loop_points(loop, tol: float = 0.1) -> np.ndarray:
@@ -31,7 +31,7 @@ def loop_points(loop, tol: float = 0.1) -> np.ndarray:
 
 
 def prism_mesh(pr: Prism, tol: float = 0.1, min_hole_area: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
-    """Vertices (n,3) and triangles (m,3) with outward-facing CCW winding.
+    """World vertices (n,3) and triangles (m,3) with outward-facing CCW winding.
     `min_hole_area` drops small holes (used for the coarse hidden-line depth mesh)."""
     holes = [h for h in pr.holes if abs(loop_area(h)) >= min_hole_area]
     loops = [loop_points(pr.outer, tol)] + [loop_points(h, tol) for h in holes]
@@ -39,23 +39,24 @@ def prism_mesh(pr: Prism, tol: float = 0.1, min_hole_area: float = 0.0) -> tuple
     rings = np.cumsum([len(lp) for lp in loops]).astype(np.uint32)
     tri = earcut.triangulate_float64(flat, rings).reshape(-1, 3)
     n = len(flat)
-    # fix 2D orientation of every cap triangle to CCW in (x, z)
+    # fix 2D orientation of every cap triangle to CCW in (u, v)
     a, b, c = flat[tri[:, 0]], flat[tri[:, 1]], flat[tri[:, 2]]
     cross = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
     tri[cross < 0] = tri[cross < 0][:, [0, 2, 1]]
 
-    v0 = np.column_stack([flat[:, 0], np.full(n, pr.y0), flat[:, 1]])
-    v1 = np.column_stack([flat[:, 0], np.full(n, pr.y1), flat[:, 1]])
-    verts = np.vstack([v0, v1])
-    tris = [tri, tri[:, [0, 2, 1]] + n]   # CCW in xz faces -Y (y0 cap); flipped faces +Y (y1 cap)
+    local = np.vstack([np.column_stack([flat, np.full(n, pr.w0)]),     # 0..n-1   bottom (w0)
+                       np.column_stack([flat, np.full(n, pr.w1)])])    # n..2n-1  top (w1)
+    verts = pr.frame.to_world(local)
+    # right-handed frame: a CCW (u, v) triangle faces +N -> top cap as is, bottom cap flipped
+    tris = [tri + n, tri[:, [0, 2, 1]]]
     start = 0
     for lp in loops:
         k = len(lp)
         i = np.arange(k) + start
         j = np.roll(i, -1)
-        # wall quad p0(i,y0) q0(j,y0) q1(j,y1) p1(i,y1); outward = right of travel
-        tris.append(np.column_stack([i, i + n, j + n]))
-        tris.append(np.column_stack([i, j + n, j]))
+        # wall quad p0(i,w0) q0(j,w0) q1(j,w1) p1(i,w1); normal d x N = right of travel = outward
+        tris.append(np.column_stack([i, j, j + n]))
+        tris.append(np.column_stack([i, j + n, i + n]))
         start += k
     return verts, np.vstack(tris).astype(np.int64)
 

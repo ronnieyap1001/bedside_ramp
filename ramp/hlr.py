@@ -33,43 +33,45 @@ def view_basis(view_dir, up=(0, 0, 1)):
 # model edges
 # ----------------------------------------------------------------------------
 
-def _loop_xz(loop) -> np.ndarray:
-    pts = loop_points(loop, 0.05)
+def _loop_uv(loop) -> np.ndarray:
+    pts = loop_points(loop, 0.2)
     return np.vstack([pts, pts[:1]])
 
 
 def part_edges(part: SolidPart, step: float = 1.0) -> list[np.ndarray]:
-    """3D polylines of the real edges of a part (mm)."""
+    """3D world polylines of the real edges of a part (mm)."""
     edges: list[np.ndarray] = []
     prisms = part.prisms
-    # planes shared by two prisms of the same part (side panel layers)
+    # cap planes shared by two layer prisms of the same panel (same frame, touching w levels)
     shared = {}
     if len(prisms) > 1:
-        bounds = [unary_union([LineString(_loop_xz(lp)) for lp in [pr.outer] + pr.holes]) for pr in prisms]
+        bounds = [unary_union([LineString(_loop_uv(lp)) for lp in [pr.outer] + pr.holes]) for pr in prisms]
         for i, a in enumerate(prisms):
             for j, b in enumerate(prisms):
-                if i != j:
-                    for y in (a.y0, a.y1):
-                        if abs(y - b.y0) < 1e-6 or abs(y - b.y1) < 1e-6:
-                            shared.setdefault((i, round(y, 6)), []).append(bounds[j])
+                if i != j and a.frame.key() == b.frame.key():
+                    for w in (a.w0, a.w1):
+                        if abs(w - b.w0) < 1e-6 or abs(w - b.w1) < 1e-6:
+                            shared.setdefault((i, round(w, 6)), []).append(bounds[j])
 
     for i, pr in enumerate(prisms):
+        F = pr.frame
         for loop in [pr.outer] + pr.holes:
-            xz = _loop_xz(loop)
-            for y in (pr.y0, pr.y1):
-                others = shared.get((i, round(y, 6)))
+            uv = _loop_uv(loop)
+            for w in (pr.w0, pr.w1):
+                others = shared.get((i, round(w, 6)))
                 if not others:
-                    edges.append(np.column_stack([xz[:, 0], np.full(len(xz), y), xz[:, 1]]))
+                    edges.append(F.to_world(np.column_stack([uv, np.full(len(uv), w)])))
                     continue
                 # keep only the parts of this outline that are not also an outline of the
                 # neighbouring layer (there the wall simply continues: no edge)
-                dense = _resample(xz, step)
+                dense = _resample(uv, step)
                 other = unary_union(others)
                 keep = shapely.distance(other, shapely.points(dense)) > 0.05
                 for run in _runs(dense, keep):
-                    edges.append(np.column_stack([run[:, 0], np.full(len(run), y), run[:, 1]]))
-            for x, z, _ in loop:
-                edges.append(np.array([[x, pr.y0, z], [x, pr.y1, z]]))
+                    run = np.asarray(LineString(run).simplify(0.02).coords)      # back to the real corners
+                    edges.append(F.to_world(np.column_stack([run, np.full(len(run), w)])))
+            for u, v, _ in loop:
+                edges.append(F.to_world(np.array([[u, v, pr.w0], [u, v, pr.w1]])))
     return edges
 
 
@@ -170,11 +172,29 @@ def project(parts: list[SolidPart], view_dir, up=(0, 0, 1), offsets=None, resolu
         pp = to_px(s[:, :2])
         ix = np.clip(pp[:, 0].astype(int), 0, W - 1)
         iy = np.clip(pp[:, 1].astype(int), 0, H - 1)
-        visible = s[:, 2] <= zb[iy, ix] + tol
+        visible = _debounce(s[:, 2] <= zb[iy, ix] + tol, 6)
         vis += _vertex_runs(s[:, :2], is_vertex, visible, 2)
         if hidden:
             hid += _vertex_runs(s[:, :2], is_vertex, ~visible, 4)
     return vis, hid
+
+
+def _debounce(mask: np.ndarray, k: int) -> np.ndarray:
+    """Absorb visibility flips shorter than k samples (depth-buffer flicker along edges that lie
+    flush with a face) into their neighbours, so edges come out as clean continuous runs."""
+    m = mask.copy()
+    for _ in range(3):
+        idx = np.flatnonzero(np.diff(m.astype(np.int8))) + 1
+        starts = np.concatenate([[0], idx])
+        ends = np.concatenate([idx, [len(m)]])
+        changed = False
+        for a, b in zip(starts, ends):
+            if b - a < k and a > 0 and b < len(m) and m[a - 1] == m[b]:
+                m[a:b] = m[a - 1]
+                changed = True
+        if not changed:
+            break
+    return m
 
 
 def _sample(pts: np.ndarray, step: float) -> tuple[np.ndarray, np.ndarray]:

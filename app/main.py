@@ -20,7 +20,7 @@ from ramp.params import RampParams
 PUBLIC = Path(__file__).resolve().parent.parent / "public"
 OUT = Path(tempfile.gettempdir()) / "ramp_exports"   # /tmp is the only writable folder on Vercel
 
-app = FastAPI(title="Bedside Ramp Configurator")
+app = FastAPI(title="Modular Dog Ramp Configurator")
 
 
 @app.get("/api/schema")
@@ -34,20 +34,11 @@ def preview(params: RampParams):
         design, parts, nesting, bom = prepare(params)
     except DesignError as e:
         return JSONResponse(status_code=400, content={"errors": e.errors})
-    d = design.derived
     return {
         "config_id": params.config_id(),
-        "derived": {
-            "angle_deg": round(d.angle_deg, 2),
-            "walkway": round(d.inner_width, 1),
-            "deck_length": round(d.deck_length, 1),
-            "finished_height": d.finished_height,
-            "sheets": nesting.sheets,
-            "utilisation": round(nesting.utilisation * 100),
-            "screws": design.screw_count,
-            "cleats": design.cleat_count,
-        },
-        "warnings": d.warnings,
+        "kpis": [{"value": v, "label": k} for v, k in design.kpis]
+                + [{"value": f"{nesting.sheets}", "label": f"Stock panels ({nesting.utilisation * 100:.0f}% used)"}],
+        "warnings": design.warnings,
         "meshes": web_meshes(parts),
         "bom": [ln.__dict__ for ln in bom.lines],
         "summary": {k: str(v) for k, v in bom.summary.items()},

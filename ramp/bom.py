@@ -1,8 +1,7 @@
-"""Bill of materials: panels, linear stock, carpet, hardware, plus a summary."""
+"""Bill of materials: panels by block, hardware, tread, consumables, plus a summary."""
 from __future__ import annotations
 
 import csv
-import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +28,7 @@ class BomLine:
     total: str = ""        # total quantity in purchase units (m², m)
     operations: str = ""
     cost: float | None = None
+    block: str = ""
 
 
 @dataclass
@@ -38,7 +38,7 @@ class Bom:
 
 
 def build_bom(design: Design, nesting: Nesting) -> Bom:
-    p = design.params
+    p, d = design.params, design.derived
     lines: list[BomLine] = []
     item = 0
 
@@ -47,80 +47,72 @@ def build_bom(design: Design, nesting: Nesting) -> Bom:
         item += 1
         lines.append(BomLine(item=item, **kw))
 
+    block_names = {b.code: b.name for b in design.blocks}
     for f in design.flats:
         w, h = f.size
-        ops = ["CNC profile"]
-        if f.cutouts:
-            ops.append("window cut-out")
-        if f.pockets:
-            ops.append(f"{len(f.pockets)} dado pockets {f.pocket_depth:g} mm deep")
-        if f.holes:
-            ops.append(f"{len(f.holes)} × Ø{f.holes[0][2]:g} pilot holes, countersink outer face")
-        add(part_no=f.code, description=f.name, category="Panel", material=f.material, spec=f"{f.thickness:g} mm",
-            length=round(w, 1), width=round(h, 1), qty=f.qty, unit="pc",
-            total=f"{f.area_m2 * f.qty:.3f} m²", operations="; ".join(ops))
+        add(part_no=f.code, description=f"{f.name}", category="Panel", material=f.material, spec=f"{f.thickness:g} mm",
+            length=round(w, 1), width=round(h, 1), qty=f.qty, unit="pc", total=f"{f.area_m2 * f.qty:.3f} m²",
+            operations="; ".join(f.ops + [n for n in f.notes if "bevel" in n.lower()]),
+            block=f"{f.block} {block_names.get(f.block, '')}".strip())
 
-    cleat_total_m = design.cleat_count * design.cleat_length / 1000
-    add(part_no="C1", description="Traction cleat", category="Linear", material=p.cleat_material,
-        spec=f"{p.cleat_width:g} × {p.cleat_height:g} mm", length=round(design.cleat_length, 1), width=None,
-        qty=design.cleat_count, unit="pc", total=f"{cleat_total_m:.2f} m",
-        operations="Cut to length, round over top edges, fix over carpet",
-        cost=cleat_total_m * p.price_cleat_m if p.price_cleat_m else None)
+    rubber_cost = None
+    for hw in design.hardware:
+        cost = None
+        if hw.code == "T1" and p.tread == "rubber strips" and p.price_rubber_m:
+            cost = design.tread_total_m * p.price_rubber_m
+            rubber_cost = cost
+        add(part_no=hw.code, description=hw.description, category=hw.category, material=hw.material, spec=hw.spec,
+            length=hw.length, width=None, qty=hw.qty, unit=hw.unit, total=hw.total or f"{hw.qty:g}",
+            operations=hw.notes, cost=cost)
 
-    carpet_m2 = design.carpet_length * design.carpet_width / 1e6
-    add(part_no="CP1", description="Carpet, deck + landing (one piece)", category="Sheet goods",
-        material="Needle-punch carpet", spec=f"{p.carpet_thickness:g} mm", length=round(design.carpet_length),
-        width=round(design.carpet_width), qty=1, unit="pc", total=f"{carpet_m2:.3f} m²",
-        operations=f"Includes {p.carpet_allowance:g} mm trim allowance; wrap over floor nose",
-        cost=carpet_m2 * p.price_carpet_m2 if p.price_carpet_m2 else None)
-
-    spare = math.ceil(design.screw_count * 0.1)
-    add(part_no="H1", description="Countersunk wood screw, side panels", category="Hardware", material="Zinc steel",
-        spec="4 × 40 mm", length=None, width=None, qty=design.screw_count, unit="pc",
-        total=f"{design.screw_count} + {spare} spare", operations="Through CNC pilot holes into panel edges",
-        cost=(design.screw_count + spare) * p.price_screw if p.price_screw else None)
-    add(part_no="H2", description="Countersunk wood screw, cleats", category="Hardware", material="Zinc steel",
-        spec="3.5 × 25 mm", length=None, width=None, qty=design.cleat_count * 2, unit="pc",
-        total=f"{design.cleat_count * 2}", operations="2 per cleat, through carpet into deck",
-        cost=design.cleat_count * 2 * p.price_screw if p.price_screw else None)
-    add(part_no="H3", description="Felt / anti-slip pad", category="Hardware", material="Rubber-felt",
-        spec="Ø20 mm", length=None, width=None, qty=4, unit="pc", total="4", operations="Under side panels")
-    add(part_no="K1", description="Wood glue (PVA)", category="Consumable", material="PVA D3",
-        spec="250 ml", length=None, width=None, qty=1, unit="btl", total="1", operations="All dado joints")
-    add(part_no="K2", description="Carpet adhesive / staples", category="Consumable", material="Contact adhesive",
-        spec="", length=None, width=None, qty=1, unit="set", total="1", operations="Carpet to deck & landing")
+    # consumables, estimated from the surfaces
+    wood_area = sum(f.area_m2 for f in design.flats)                     # one face of every panel
+    oil_l = max(0.25, round(2 * wood_area * 2 / 20 * 4) / 4)            # both faces, 2 coats, ~20 m²/L
+    add(part_no="K1", description="Wood glue for the housings", category="Consumable", material="PVA D3 (water resistant)",
+        spec="", length=None, width=None, qty=1, unit="btl", total="0.5 L", operations="All housing joints; clamp 1 h")
+    add(part_no="K2", description=f"Finish: {p.finish}", category="Consumable", material=p.finish, spec="",
+        length=None, width=None, qty=oil_l, unit="L", total=f"{oil_l:g} L",
+        operations=f"Sand 180 grit, break all edges R2, 2 coats (~{2 * wood_area:.1f} m² both faces)")
+    if p.tread == "rubber strips":
+        add(part_no="K3", description="Contact adhesive for rubber strips", category="Consumable", material="Contact adhesive",
+            spec="", length=None, width=None, qty=1, unit="tin", total="1", operations="Glue strips in before assembly")
 
     sheet_cost = nesting.sheets * p.price_sheet if p.price_sheet else None
-    ply_area = sum(f.area_m2 * f.qty for f in design.flats)
-    costs = [c for c in [sheet_cost] + [ln.cost for ln in lines] if c is not None]
-    d = design.derived
+    hw_cost = p.price_hardware if p.price_hardware else None
+    costs = [c for c in (sheet_cost, rubber_cost, hw_cost) if c is not None]
     summary = {
         "Configuration ID": p.config_id(),
         "Revision": p.revision,
-        "Overall L × W × H (mm)": f"{p.length:g} × {p.width:g} × {p.height:g}",
-        "Finished height incl. carpet (mm)": f"{d.finished_height:g}",
-        "Slope angle": f"{d.angle_deg:.1f}°",
+        "Blocks": "A front wedge, B rear box, C top wedge (stacked on B)",
+        "Overall L × W × H (mm)": f"{d.overall_length:g} × {p.width:g} × {p.height:g}",
+        "Finished height incl. foot pads (mm)": f"{d.finished_height:g}",
+        "Lower blocks A/B height (mm)": f"{d.h1:g}",
+        "Slopes front / top": f"{d.front.angle_deg:.1f}° / {d.top.angle_deg:.1f}°",
+        "Top flats front / top (mm)": (f"{'triangle' if d.front.triangle else f'{p.front_flat:g}'} / "
+                                       f"{'triangle' if d.top.triangle else f'{p.top_flat:g}'}"),
         "Walkway clear width (mm)": f"{d.inner_width:g}",
-        "Deck length along slope (mm)": f"{d.deck_length:.1f}",
-        "Plywood": f"{p.thickness:g} mm {p.material}",
-        "Plywood part area (m²)": f"{ply_area:.3f}",
-        "Stock sheets": f"{nesting.sheets} × {p.sheet_length:g} × {p.sheet_width:g} mm",
-        "Sheet utilisation": f"{nesting.utilisation * 100:.0f}%",
-        "Screws total": design.screw_count + design.cleat_count * 2,
+        "Box interior L × W × H (mm)": " × ".join(f"{v:g}" for v in d.box_interior),
+        "Weight A / B / C (kg)": " / ".join(f"{b.weight_kg:.1f}" for b in design.blocks),
+        "Timber": f"{p.species}, edge-glued solid panels, {d.t:g} mm",
+        "Timber schedule": (f"housings {d.dado:g} mm deep (+{d.clearance:g} clearance); pins Ø{d.pin_dia:g} × {d.pin_length:g} "
+                            f"in Ø{d.pin_dia + 0.2:g} × {d.pin_hole_depth:g} blind holes, Ø{d.pin_dia + 0.5:g} through in base C"),
+        "Anti-slip tread": (f"{p.tread}, {p.tread_width:g} × {p.tread_depth:g} mm @ {p.tread_pitch:g}"
+                            + (f", {design.tread_pieces} pieces / {design.tread_total_m:.2f} m" if design.tread_pieces else "")),
+        "Cabinet openings": p.opening_side,
+        "Panel area (m², one face)": f"{wood_area:.3f}",
+        "Stock panels": f"{nesting.sheets} × {p.sheet_length:g} × {p.sheet_width:g} mm (grain {'kept' if p.keep_grain else 'free'})",
+        "Stock utilisation": f"{nesting.utilisation * 100:.0f}%",
         "Material cost estimate": f"{sum(costs):.2f}" if costs else "(enter prices to estimate)",
     }
-    if p.price_sheet:
-        summary["  of which plywood sheets"] = f"{sheet_cost:.2f}"
     if nesting.unplaced:
-        summary["NOT NESTED (too big for sheet)"] = ", ".join(nesting.unplaced)
-    for w in d.warnings:
-        summary.setdefault("Warnings", "")
-        summary["Warnings"] = (summary["Warnings"] + " | " if summary["Warnings"] else "") + w
+        summary["NOT NESTED (too big for stock)"] = ", ".join(nesting.unplaced)
+    if d.warnings:
+        summary["Warnings"] = " | ".join(d.warnings)
     return Bom(lines, summary)
 
 
 COLUMNS = [
-    ("Item", "item", 6), ("Part no.", "part_no", 10), ("Description", "description", 34),
+    ("Item", "item", 6), ("Part no.", "part_no", 10), ("Block", "block", 16), ("Description", "description", 30),
     ("Category", "category", 12), ("Material", "material", 20), ("Thk / section", "spec", 14),
     ("Length (mm)", "length", 12), ("Width (mm)", "width", 11), ("Qty", "qty", 6), ("Unit", "unit", 6),
     ("Total", "total", 16), ("Operations / notes", "operations", 58), ("Cost", "cost", 10),
@@ -149,7 +141,8 @@ def write_xlsx(bom: Bom, path: Path, design: Design) -> None:
 
     ws["A1"] = f"{p.project_name} — Bill of Materials"
     ws["A1"].font = Font(size=14, bold=True)
-    ws["A2"] = f"Config {p.config_id()}  ·  Rev {p.revision}  ·  {p.length:g} × {p.width:g} × {p.height:g} mm"
+    ws["A2"] = (f"Config {p.config_id()}  ·  Rev {p.revision}  ·  "
+                f"{design.derived.overall_length:g} × {p.width:g} × {p.height:g} mm  ·  {p.species} {p.thickness} mm")
     ws["A2"].font = Font(color="555555")
     r0 = 4
     for ci, (title, _, width) in enumerate(COLUMNS, 1):

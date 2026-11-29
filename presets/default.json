@@ -1,7 +1,12 @@
 {
-  "length": 1500,
   "height": 600,
-  "width": 200,
-  "landing_length": 250,
-  "thickness": 20
+  "lower_height": 300,
+  "width": 400,
+  "front_length": 750,
+  "front_flat": 150,
+  "rear_length": 750,
+  "top_flat": 150,
+  "thickness": 18,
+  "species": "Oak",
+  "tread": "rubber strips"
 }

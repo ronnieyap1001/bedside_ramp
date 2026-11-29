@@ -1,11 +1,18 @@
 """Lightweight solid model: every part is one or more prisms.
 
-A prism is a 2D region in the XZ plane (outer loop + hole loops, exact arcs as
-DXF-style bulges) extruded along Y from y0 to y1. That is all this ramp needs,
-and it keeps the deployment small (no OpenCascade).
+A prism is a 2D region (outer loop + hole loops, exact arcs as DXF-style bulges)
+in the (u, v) plane of a Frame, extruded along the frame normal N from w0 to w1.
+Frames are right-handed: N = U x V. Ready-made frames:
 
-Loop convention: outer loops counter-clockwise, hole loops clockwise in (x, z),
+    frame_xz()  U=X, V=Z, N=-Y  (side-plane parts; w = -y)
+    frame_xy()  U=X, V=Y, N=+Z  (horizontal plates: lids, bases)
+    frame_yz()  U=Y, V=Z, N=+X  (end panels: fronts, backs)
+
+Loop convention: outer loops counter-clockwise, hole loops clockwise in (u, v),
 so the material is always on the left of the direction of travel.
+
+That is all flat-pack / sheet / extruded parts need, and it keeps the deployment
+small (no OpenCascade).
 """
 from __future__ import annotations
 
@@ -16,57 +23,72 @@ import numpy as np
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
-from .geometry import BPt, Design, Pt, area, bulge_arc, bulge_points, ccw
+from .geom2d import (BPt, Pt, bulge_arc, bulge_points, circle_loop, clean_loop, loop_area, orient,
+                     poly_loop, reverse_loop)
 
 COLORS = {
+    "wood": (0.80, 0.62, 0.40),
+    "rubber": (0.17, 0.17, 0.18),
+    "steel": (0.62, 0.64, 0.67),
+    "dowel": (0.91, 0.80, 0.60),
+    "pad": (0.10, 0.10, 0.10),
+    # legacy materials (first ramp)
     "ply": (0.85, 0.66, 0.42),
     "carpet": (0.20, 0.21, 0.23),
     "cleat": (0.93, 0.84, 0.66),
 }
 
+__all__ = ["COLORS", "Frame", "Pocket", "Prism", "SolidPart", "arc_of", "frame_xy", "frame_xz", "frame_yz",
+           "is_corner", "make_prism", "panel_prisms", "reverse_loop", "loop_area", "circle_loop", "poly_loop",
+           "segment_tangents", "xz_prism"]
+
 
 # ----------------------------------------------------------------------------
-# loops
+# frames
 # ----------------------------------------------------------------------------
 
-def reverse_loop(loop: list[BPt]) -> list[BPt]:
-    """Same closed curve, opposite direction (bulges move to the other end and flip sign)."""
-    k = len(loop)
-    pts = [(x, y) for x, y, _ in loop]
-    bul = [b for _, _, b in loop]
-    out = []
-    for j in range(k):
-        i = (k - j) % k                 # new point j = old point i, going backwards
-        prev = (i - 1) % k              # old segment prev -> i becomes new segment i -> prev
-        out.append((pts[i][0], pts[i][1], -bul[prev]))
-    return out
+@dataclass(frozen=True)
+class Frame:
+    origin: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    U: tuple[float, float, float] = (1.0, 0.0, 0.0)
+    V: tuple[float, float, float] = (0.0, 0.0, 1.0)
+
+    @property
+    def N(self) -> tuple[float, float, float]:
+        return tuple(float(c) for c in np.cross(self.U, self.V))
+
+    @property
+    def matrix(self) -> np.ndarray:
+        """3x3 with columns U, V, N (local -> world rotation, det +1)."""
+        return np.column_stack([self.U, self.V, self.N])
+
+    def to_world(self, uvw) -> np.ndarray:
+        a = np.asarray(uvw, dtype=float)
+        return np.asarray(self.origin) + a @ self.matrix.T
+
+    def point(self, u: float, v: float, w: float) -> tuple[float, float, float]:
+        return tuple(float(c) for c in self.to_world([u, v, w]))
+
+    def vector(self, du: float, dv: float, dw: float = 0.0) -> tuple[float, float, float]:
+        return tuple(float(c) for c in self.matrix @ np.array([du, dv, dw]))
+
+    def key(self) -> tuple:
+        return tuple(round(c, 6) for c in (*self.origin, *self.U, *self.V))
 
 
-def loop_area(loop: list[BPt]) -> float:
-    return area(bulge_points(loop, 32))
+def frame_xz(origin=(0.0, 0.0, 0.0)) -> Frame:
+    return Frame(tuple(origin), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
 
 
-def orient(loop: list[BPt], ccw_wanted: bool) -> list[BPt]:
-    return loop if (loop_area(loop) > 0) == ccw_wanted else reverse_loop(loop)
+def frame_xy(origin=(0.0, 0.0, 0.0)) -> Frame:
+    return Frame(tuple(origin), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
 
 
-def circle_loop(cx: float, cz: float, r: float) -> list[BPt]:
-    return [(cx - r, cz, 1.0), (cx + r, cz, 1.0)]
+def frame_yz(origin=(0.0, 0.0, 0.0)) -> Frame:
+    return Frame(tuple(origin), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
 
-def poly_loop(pts: list[Pt]) -> list[BPt]:
-    return [(x, z, 0.0) for x, z in pts]
-
-
-def _clean(loop: list[BPt], tol: float = 1e-6) -> list[BPt]:
-    out: list[BPt] = []
-    for p in loop:
-        if out and abs(p[0] - out[-1][0]) < tol and abs(p[1] - out[-1][1]) < tol:
-            continue
-        out.append(p)
-    if len(out) > 1 and abs(out[0][0] - out[-1][0]) < tol and abs(out[0][1] - out[-1][1]) < tol:
-        out.pop()
-    return out
+FRAME_XZ = frame_xz()
 
 
 # ----------------------------------------------------------------------------
@@ -75,24 +97,26 @@ def _clean(loop: list[BPt], tol: float = 1e-6) -> list[BPt]:
 
 @dataclass
 class Prism:
-    outer: list[BPt]                # CCW
-    holes: list[list[BPt]]          # CW
-    y0: float
-    y1: float
+    outer: list[BPt]                # CCW in (u, v)
+    holes: list[list[BPt]]          # CW in (u, v)
+    w0: float
+    w1: float
+    frame: Frame = FRAME_XZ
 
     @property
     def volume(self) -> float:
         a = loop_area(self.outer) + sum(loop_area(h) for h in self.holes)  # holes are negative
-        return a * (self.y1 - self.y0)
+        return a * (self.w1 - self.w0)
 
 
 @dataclass
 class SolidPart:
     code: str
     name: str
-    material: str                   # ply / carpet / cleat
+    material: str                   # key of COLORS
     prisms: list[Prism]
     explode: tuple[float, float, float] = (0, 0, 0)
+    block: str = ""
     _mesh: dict = field(default_factory=dict, repr=False)
 
     @property
@@ -100,7 +124,7 @@ class SolidPart:
         return sum(p.volume for p in self.prisms)
 
     def mesh(self, coarse: bool = False) -> tuple[np.ndarray, np.ndarray]:
-        """Triangle mesh. coarse=True: rougher arcs and no small holes (for hidden-line depth buffers)."""
+        """Triangle mesh in world mm. coarse=True: rougher arcs and no small holes (hidden-line depth buffers)."""
         if coarse not in self._mesh:
             from .mesh import prism_mesh
             vs, ts, off = [], [], 0
@@ -113,59 +137,80 @@ class SolidPart:
         return self._mesh[coarse]
 
 
-def make_prism(outer: list[BPt], holes: list[list[BPt]], y0: float, y1: float) -> Prism:
-    return Prism(orient(_clean(outer), True), [orient(_clean(h), False) for h in holes], min(y0, y1), max(y0, y1))
+def make_prism(outer: list[BPt], holes: list[list[BPt]], w0: float, w1: float, frame: Frame = FRAME_XZ) -> Prism:
+    return Prism(orient(clean_loop(outer), True), [orient(clean_loop(h), False) for h in holes],
+                 min(w0, w1), max(w0, w1), frame)
 
 
-def _shapely_regions(profile: list[Pt], pockets: list[list[Pt]]) -> list[tuple[list[Pt], list[list[Pt]]]]:
-    """profile minus pockets (straight-edged), as (outer, holes) point lists."""
-    poly = Polygon(profile)
-    if pockets:
-        poly = poly.difference(unary_union([Polygon(pk).buffer(0) for pk in pockets]))
-    geoms = [poly] if poly.geom_type == "Polygon" else list(getattr(poly, "geoms", []))
+def xz_prism(outer: list[BPt], holes: list[list[BPt]], y0: float, y1: float, origin=(0.0, 0.0, 0.0)) -> Prism:
+    """Region in the XZ plane extruded along +Y from y0 to y1 (w = -y in frame_xz)."""
+    return make_prism(outer, holes, -y1, -y0, frame_xz(origin))
+
+
+# ----------------------------------------------------------------------------
+# panels with through-cuts and pockets -> stacked layer prisms
+# ----------------------------------------------------------------------------
+
+@dataclass
+class Pocket:
+    loop: list[BPt]                 # in the panel's (u, v)
+    depth: float
+    face: str = "top"               # "top" = the w1 face, "bottom" = the w0 face
+
+
+def _poly(loop: list[BPt], seg_per_rad: float = 24) -> Polygon:
+    return Polygon(bulge_points(loop, seg_per_rad)).buffer(0)
+
+
+def _regions(outline: list[BPt], subtract: list[list[BPt]]) -> list[tuple[list[BPt], list[list[BPt]]]]:
+    """outline minus `subtract` loops as (outer, holes) bulge loops.
+    Features strictly inside the material and not touching each other stay exact (arcs kept);
+    the rest is subtracted with shapely (straight segments)."""
+    outer_poly = _poly(outline)
+    polys = [_poly(s) for s in subtract]
+    shrunk = outer_poly.buffer(-0.01)
+    exact, linear = [], []
+    for i, (s, p) in enumerate(zip(subtract, polys)):
+        alone = not any(i != j and p.buffer(0.01).intersects(q) for j, q in enumerate(polys))
+        (exact if shrunk.contains(p) and alone else linear).append((s, p))
+    if not linear:
+        return [(outline, [s for s, _ in exact])]
+    base = outer_poly.difference(unary_union([p for _, p in linear]))
+    geoms = [base] if base.geom_type == "Polygon" else list(getattr(base, "geoms", []))
     out = []
     for g in geoms:
         if g.is_empty or g.area < 1.0:
             continue
         g = g.simplify(1e-6)
-        out.append((list(g.exterior.coords)[:-1], [list(i.coords)[:-1] for i in g.interiors]))
+        holes = [poly_loop(list(r.coords)[:-1]) for r in g.interiors]
+        gs = g.buffer(-0.005)
+        holes += [s for s, p in exact if gs.contains(p)]
+        out.append((poly_loop(list(g.exterior.coords)[:-1]), holes))
     return out
 
 
-def build_solids(design: Design) -> list[SolidPart]:
-    p = design.params
-    parts: list[SolidPart] = []
+def panel_prisms(outline: list[BPt], w0: float, w1: float, frame: Frame,
+                 cutouts: list[list[BPt]] = (), pockets: list[Pocket] = ()) -> list[Prism]:
+    """Solid panel: outline minus through-cutouts, with pockets of any depth on either face,
+    as a stack of layer prisms (one layer between each pair of distinct depths)."""
+    levels = {round(w0, 9), round(w1, 9)}
+    for pk in pockets:
+        lv = w1 - pk.depth if pk.face == "top" else w0 + pk.depth
+        if w0 + 1e-6 < lv < w1 - 1e-6:
+            levels.add(round(lv, 9))
+    levels = sorted(levels)
+    prisms: list[Prism] = []
+    for a, b in zip(levels[:-1], levels[1:]):
+        removed = [pk.loop for pk in pockets
+                   if (pk.face == "top" and w1 - pk.depth <= a + 1e-6) or (pk.face != "top" and w0 + pk.depth >= b - 1e-6)]
+        for o, hs in _regions(outline, list(cutouts) + removed):
+            prisms.append(make_prism(o, hs, a, b, frame))
+    return prisms
 
-    for sd in design.sides:
-        hole_loops = [circle_loop(hx, hz, p.screw_hole_dia / 2) for hx, hz in sd.holes]
-        win = [sd.window] if sd.window else []
-        d = p.dado_depth if sd.pockets else 0.0
-        # the layer that carries the pockets is next to the inner face
-        if abs(sd.inner_y - sd.y1) < 1e-9:      # right side: inner face at y1
-            outer_y, inner_y = (sd.y0, sd.y1 - d), (sd.y1 - d, sd.y1)
-        else:                                   # left side: inner face at y0
-            outer_y, inner_y = (sd.y0 + d, sd.y1), (sd.y0, sd.y0 + d)
-        prisms = [make_prism(poly_loop(sd.profile), win + hole_loops, *outer_y)]
-        if d > 0:
-            for outer, holes in _shapely_regions(sd.profile, sd.pockets):
-                op = Polygon(outer)
-                extra = [w for w in win if op.contains(Polygon(bulge_points(w)))]
-                prisms.append(make_prism(poly_loop(outer), [poly_loop(h) for h in holes] + extra, *inner_y))
-        parts.append(SolidPart(sd.code, sd.name, "ply", prisms, sd.explode))
 
-    for s in design.slabs:
-        parts.append(SolidPart(s.code, s.name, "ply", [make_prism(poly_loop(s.section), [], s.y0, s.y1)], s.explode))
-
-    ci = cp = 0
-    for tr in design.trims:
-        if tr.kind == "cleat":
-            ci += 1
-            code, name = f"C1-{ci}", f"Cleat {ci}"
-        else:
-            cp += 1
-            code, name = f"CP-{cp}", "Carpet (deck)" if cp == 1 else "Carpet (landing)"
-        parts.append(SolidPart(code, name, tr.kind, [make_prism(poly_loop(tr.section), [], tr.y0, tr.y1)], tr.explode))
-    return parts
+def build_solids(design) -> list[SolidPart]:
+    """All solids of a design (panels + trims), in a stable order."""
+    return design.solids
 
 
 # ----------------------------------------------------------------------------
@@ -196,10 +241,10 @@ def is_corner(loop: list[BPt], i: int, deg: float = 1.0) -> bool:
 
 
 def arc_of(loop: list[BPt], i: int):
-    """(cx, cz, r, start_angle, sweep) of segment i, or None for a straight segment."""
+    """(cu, cv, r, start_angle, sweep) of segment i, or None for a straight segment."""
     if abs(loop[i][2]) < 1e-12:
         return None
     return bulge_arc(loop[i], loop[(i + 1) % len(loop)])
 
 
-__all__ = ["COLORS", "Prism", "SolidPart", "build_solids", "ccw", "arc_of", "is_corner", "segment_tangents"]
+Pt = Pt  # re-export for type hints

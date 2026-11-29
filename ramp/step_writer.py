@@ -42,30 +42,39 @@ class _Step:
 
 
 def _prism_brep(s: _Step, pr: Prism, name: str) -> int:
+    """Closed B-rep of one prism. Frame is right-handed (N = U x V): the w1 cap faces +N,
+    the w0 cap faces -N, walls face the right-hand side of each loop's direction."""
+    F = pr.frame
+    N = F.N
+    U = F.U
+
+    def P(u, v, w):
+        return F.point(u, v, w)
+
     loops = [pr.outer] + pr.holes
     V0, V1, EB, ET, EV = [], [], [], [], []
     for lp in loops:
         k = len(lp)
-        v0 = [s.add(f"VERTEX_POINT('',#{s.pt(x, pr.y0, z)})") for x, z, _ in lp]
-        v1 = [s.add(f"VERTEX_POINT('',#{s.pt(x, pr.y1, z)})") for x, z, _ in lp]
+        v0 = [s.add(f"VERTEX_POINT('',#{s.pt(*P(u, v, pr.w0))})") for u, v, _ in lp]
+        v1 = [s.add(f"VERTEX_POINT('',#{s.pt(*P(u, v, pr.w1))})") for u, v, _ in lp]
         eb, et, ev = [], [], []
         for i in range(k):
             j = (i + 1) % k
-            x0, z0, b = lp[i]
-            x1, z1, _ = lp[j]
+            u0, q0, b = lp[i]
+            u1, q1, _ = lp[j]
             arc = arc_of(lp, i)
-            for y, verts, store in ((pr.y0, v0, eb), (pr.y1, v1, et)):
+            for w, verts, store in ((pr.w0, v0, eb), (pr.w1, v1, et)):
                 if arc is None:
-                    ln = math.hypot(x1 - x0, z1 - z0)
-                    crv = s.line((x0, y, z0), ((x1 - x0) / ln, 0, (z1 - z0) / ln), ln)
+                    ln = math.hypot(u1 - u0, q1 - q0)
+                    crv = s.line(P(u0, q0, w), F.vector((u1 - u0) / ln, (q1 - q0) / ln), ln)
                     sense = ".T."
                 else:
-                    cx, cz, r, _, _ = arc
-                    ax = s.axis((cx, y, cz), (0, -1, 0), (1, 0, 0))   # increasing angle = CCW in (x, z)
+                    cu, cv, r, _, _ = arc
+                    ax = s.axis(P(cu, cv, w), N, U)        # increasing angle = CCW in (u, v)
                     crv = s.add(f"CIRCLE('',#{ax},{_f(r)})")
                     sense = ".T." if b > 0 else ".F."
                 store.append(s.add(f"EDGE_CURVE('',#{verts[i]},#{verts[j]},#{crv},{sense})"))
-            ev.append(s.add(f"EDGE_CURVE('',#{v0[i]},#{v1[i]},#{s.line((x0, pr.y0, z0), (0, 1, 0), pr.y1 - pr.y0)},.T.)"))
+            ev.append(s.add(f"EDGE_CURVE('',#{v0[i]},#{v1[i]},#{s.line(P(u0, q0, pr.w0), N, pr.w1 - pr.w0)},.T.)"))
         V0.append(v0), V1.append(v1), EB.append(eb), ET.append(et), EV.append(ev)
 
     def oe(edge, fwd):
@@ -76,32 +85,32 @@ def _prism_brep(s: _Step, pr: Prism, name: str) -> int:
         return s.add(f"{'FACE_OUTER_BOUND' if outer else 'FACE_BOUND'}('',#{el},.T.)")
 
     faces = []
-    # bottom cap: normal -Y, loops in their own direction
-    bnds = [bound([oe(e, True) for e in EB[li]], li == 0) for li in range(len(loops))]
-    plane = s.add(f"PLANE('',#{s.axis((0, pr.y0, 0), (0, -1, 0), (1, 0, 0))})")
+    # w0 cap: normal -N, loops reversed
+    bnds = [bound([oe(e, False) for e in reversed(EB[li])], li == 0) for li in range(len(loops))]
+    plane = s.add(f"PLANE('',#{s.axis(P(0, 0, pr.w0), tuple(-c for c in N), U)})")
     faces.append(s.add("ADVANCED_FACE('',(" + ",".join(f"#{b}" for b in bnds) + f"),#{plane},.T.)"))
-    # top cap: normal +Y, loops reversed
-    bnds = [bound([oe(e, False) for e in reversed(ET[li])], li == 0) for li in range(len(loops))]
-    plane = s.add(f"PLANE('',#{s.axis((0, pr.y1, 0), (0, 1, 0), (1, 0, 0))})")
+    # w1 cap: normal +N, loops in their own direction
+    bnds = [bound([oe(e, True) for e in ET[li]], li == 0) for li in range(len(loops))]
+    plane = s.add(f"PLANE('',#{s.axis(P(0, 0, pr.w1), N, U)})")
     faces.append(s.add("ADVANCED_FACE('',(" + ",".join(f"#{b}" for b in bnds) + f"),#{plane},.T.)"))
     # walls
     for li, lp in enumerate(loops):
         k = len(lp)
         for i in range(k):
             j = (i + 1) % k
-            x0, z0, b = lp[i]
-            x1, z1, _ = lp[j]
+            u0, q0, b = lp[i]
+            u1, q1, _ = lp[j]
             arc = arc_of(lp, i)
             if arc is None:
-                ln = math.hypot(x1 - x0, z1 - z0)
-                dx, dz = (x1 - x0) / ln, (z1 - z0) / ln
-                surf = s.add(f"PLANE('',#{s.axis((x0, pr.y0, z0), (dz, 0, -dx), (dx, 0, dz))})")
+                ln = math.hypot(u1 - u0, q1 - q0)
+                du, dv = (u1 - u0) / ln, (q1 - q0) / ln
+                surf = s.add(f"PLANE('',#{s.axis(P(u0, q0, pr.w0), F.vector(dv, -du), F.vector(du, dv))})")
                 sense = ".T."
             else:
-                cx, cz, r, _, _ = arc
-                surf = s.add(f"CYLINDRICAL_SURFACE('',#{s.axis((cx, pr.y0, cz), (0, 1, 0), (1, 0, 0))},{_f(r)})")
+                cu, cv, r, _, _ = arc
+                surf = s.add(f"CYLINDRICAL_SURFACE('',#{s.axis(P(cu, cv, pr.w0), N, U)},{_f(r)})")
                 sense = ".T." if b > 0 else ".F."
-            loop = [oe(EV[li][i], True), oe(ET[li][i], True), oe(EV[li][j], False), oe(EB[li][i], False)]
+            loop = [oe(EB[li][i], True), oe(EV[li][j], True), oe(ET[li][i], False), oe(EV[li][i], False)]
             faces.append(s.add(f"ADVANCED_FACE('',(#{bound(loop, True)}),#{surf},{sense})"))
     shell = s.add("CLOSED_SHELL('',(" + ",".join(f"#{f}" for f in faces) + "))")
     return s.add(f"MANIFOLD_SOLID_BREP('{name}',#{shell})")

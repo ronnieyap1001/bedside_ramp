@@ -1,0 +1,12 @@
+{
+  "height": 650,
+  "lower_height": 330,
+  "width": 550,
+  "front_length": 900,
+  "front_flat": 200,
+  "rear_length": 900,
+  "top_flat": 220,
+  "thickness": 20,
+  "species": "Beech",
+  "opening_side": "both"
+}

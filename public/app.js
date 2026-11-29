@@ -33,7 +33,7 @@ function buildForm() {
   for (const [g, fields] of Object.entries(groups)) {
     const det = document.createElement("details");
     det.className = "group";
-    det.open = first || g === "Side window";
+    det.open = first || g === "Blocks";
     first = false;
     det.innerHTML = `<summary>${g}</summary>`;
     for (const [key, prop] of fields) det.appendChild(fieldFor(key, prop));
@@ -56,7 +56,8 @@ function fieldFor(key, prop) {
   } else if (prop.enum) {
     wrap.innerHTML = `<label for="${id}">${label}</label><select id="${id}">${prop.enum
       .map((o) => `<option ${o === value ? "selected" : ""}>${o}</option>`).join("")}</select>`;
-    wrap.querySelector("select").addEventListener("change", (e) => set(key, e.target.value));
+    const numeric = prop.enum.every((o) => typeof o === "number");
+    wrap.querySelector("select").addEventListener("change", (e) => set(key, numeric ? +e.target.value : e.target.value));
   } else if (prop.type === "string") {
     wrap.innerHTML = `<label for="${id}">${label}</label><input id="${id}" type="text" value="${escapeAttr(value)}">`;
     wrap.querySelector("input").addEventListener("change", (e) => set(key, e.target.value));
@@ -116,7 +117,7 @@ async function runPreview() {
     }
     $("#config-id").textContent = data.config_id;
     showMessages(data.warnings, []);
-    showKpis(data.derived);
+    showKpis(data.kpis);
     showBom(data.bom, data.summary);
     showMeshes(data.meshes);
   } catch (err) {
@@ -134,16 +135,9 @@ function showMessages(warnings, errors) {
   $("#export").disabled = errors.length > 0;
 }
 
-function showKpis(d) {
-  const items = [
-    [`${d.angle_deg.toFixed(1)}°`, "Slope"],
-    [`${d.walkway} mm`, "Walkway width"],
-    [`${d.deck_length} mm`, "Deck length"],
-    [`${d.finished_height} mm`, "Height with carpet"],
-    [`${d.sheets}`, `Sheets (${d.utilisation}% used)`],
-    [`${d.cleats} / ${d.screws}`, "Cleats / panel screws"],
-  ];
-  $("#kpis").innerHTML = items.map(([v, k]) => `<div class="kpi"><div class="v">${v}</div><div class="k">${k}</div></div>`).join("");
+function showKpis(kpis) {
+  $("#kpis").innerHTML = kpis.map(({ value, label }) =>
+    `<div class="kpi"><div class="v">${value}</div><div class="k">${label}</div></div>`).join("");
 }
 
 function showBom(lines, summary) {
@@ -152,7 +146,8 @@ function showBom(lines, summary) {
       <td>${l.item}</td><td>${l.part_no}</td><td>${l.description}</td><td>${l.material}</td><td>${l.spec}</td>
       <td class="num">${fmt(l.length)}</td><td class="num">${fmt(l.width)}</td><td class="num">${l.qty}</td>
       <td>${l.total}</td><td class="ops">${l.operations}</td></tr>`).join("");
-  $("#bom-note").textContent = `Plywood area ${summary["Plywood part area (m²)"]} m² · ${summary["Stock sheets"]} · cost ${summary["Material cost estimate"]}`;
+  $("#bom-note").textContent = `${summary["Timber"]} · panel area ${summary["Panel area (m², one face)"]} m² · ` +
+    `${summary["Stock panels"]} · cost ${summary["Material cost estimate"]}`;
 }
 
 // ---------------------------------------------------------------- 3D viewer

@@ -3,14 +3,15 @@ from __future__ import annotations
 
 import rhino3dm as r3
 
+from .geom2d import bulge_arc_mid
 from .solids import COLORS, Prism, SolidPart, arc_of
-from .geometry import bulge_arc_mid
 
-LAYER_NAMES = {"ply": "Plywood", "carpet": "Carpet", "cleat": "Cleats"}
+LAYER_NAMES = {"wood": "Timber", "rubber": "Rubber strips", "steel": "Hardware", "dowel": "Pins",
+               "pad": "Feet", "ply": "Plywood", "carpet": "Carpet", "cleat": "Cleats"}
 
 
 def _profile_curve(loop) -> r3.Curve:
-    """Closed planar curve in the local XY plane (u = x, v = z)."""
+    """Closed planar curve in the local XY plane (x = u, y = v)."""
     pc = r3.PolyCurve()
     k = len(loop)
     for i in range(k):
@@ -25,17 +26,27 @@ def _profile_curve(loop) -> r3.Curve:
 
 
 def _extrusion(pr: Prism) -> r3.Extrusion | None:
-    h = pr.y1 - pr.y0
-    ext = r3.Extrusion.Create(_profile_curve(pr.outer), h, True)
-    if ext is None:
+    h = pr.w1 - pr.w0
+    # Define the path and "up" explicitly: the profile plane is then exactly the local XY plane
+    # (origin 0,0; x = +X). Extrusion.Create() derives the plane from the outer curve's first
+    # point and direction, and AddInnerProfile() reads holes in THAT plane, which misplaces
+    # holes whenever the outline does not start at (0,0) heading +X.
+    ext = r3.Extrusion()
+    if not ext.SetPathAndUp(r3.Point3d(0, 0, 0), r3.Point3d(0, 0, h), r3.Vector3d(0, 1, 0)):
+        return None
+    if not ext.SetOuterProfile(_profile_curve(pr.outer), True):
         return None
     for hole in pr.holes:
         ext.AddInnerProfile(_profile_curve(hole))
-    # local (u, v, w) -> world (x = u, y = y1 - w, z = v); determinant +1 keeps it a valid solid
+    # local (x, y, z) = (u, v, w - w0) -> world = O + u U + v V + (w0 + z) N.
+    # Columns U, V, N of a right-handed frame: determinant +1 keeps it a valid solid.
+    F = pr.frame
+    U, V, N = F.U, F.V, F.N
+    T = F.point(0.0, 0.0, pr.w0)
     xf = r3.Transform(1.0)
-    xf.M00, xf.M01, xf.M02, xf.M03 = 1, 0, 0, 0
-    xf.M10, xf.M11, xf.M12, xf.M13 = 0, 0, -1, pr.y1
-    xf.M20, xf.M21, xf.M22, xf.M23 = 0, 1, 0, 0
+    xf.M00, xf.M01, xf.M02, xf.M03 = U[0], V[0], N[0], T[0]
+    xf.M10, xf.M11, xf.M12, xf.M13 = U[1], V[1], N[1], T[1]
+    xf.M20, xf.M21, xf.M22, xf.M23 = U[2], V[2], N[2], T[2]
     ext.Transform(xf)
     return ext
 
@@ -44,7 +55,10 @@ def write_3dm(parts: list[SolidPart], path) -> int:
     model = r3.File3dm()
     model.Settings.ModelUnitSystem = r3.UnitSystem.Millimeters
     layer_idx = {}
+    used = {pt.material for pt in parts}
     for mat, name in LAYER_NAMES.items():
+        if mat not in used:
+            continue
         lay = r3.Layer()
         lay.Name = name
         lay.Color = tuple(int(c * 255) for c in COLORS[mat]) + (255,)
