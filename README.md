@@ -1,13 +1,13 @@
 # Modular Dog Ramp: Parametric Design & Production Package
 
-A dog ramp made of **3 solid-wood cabinet blocks**: a front wedge, a rear box, and a top wedge that stacks on the box. Change the sizes in a browser and get everything a supplier needs to quote and build it. Change the ramp's parameters in a browser and get everything a supplier needs to quote and build it.
+A dog ramp made of **3 light wooden cabinet blocks**: a front wedge, a rear box, and a top wedge that stacks on the box. The walking surface is anti-slip ribbed carpet. Change the ramp's parameters in a browser and get everything a supplier needs to quote and build it.
 
 **Live tool: https://bedside-ramp.vercel.app** (works on any computer or tablet; nothing to install)
 
 ## How to use it (no installing anything)
 
 1. **Open https://bedside-ramp.vercel.app** in any browser (Mac, Windows, iPad).
-2. **Change the numbers** on the left: bed height, block lengths, the flat tops (0 = triangle), width, wood species and board thickness, anti-slip tread, cabinet openings…
+2. **Change the numbers** on the left: bed height, block lengths, the flat tops (0 = triangle), width, wood and the three board thicknesses, carpet, hand-holds, cabinet openings…
    The 3D model, the key figures (both slopes, walkway width, box interior, weight of each block, stock panels needed) and the parts list update by themselves.
    - A **yellow note** is advice (for example "walkway is narrow").
    - A **red note** means the design can't be made (for example "too steep"); the Export button is greyed out until you fix it.
@@ -19,7 +19,7 @@ A dog ramp made of **3 solid-wood cabinet blocks**: a front wedge, a rear box, a
 |---|---|---|
 | `drawings/drawing_set_A3.pdf` | Full drawing set: overall views with dimensions, isometric and exploded views, parts list with assembly steps and joint details, every part with its dimensions (2 per page), panel layout | You and the supplier: check it, print it |
 | `cnc/` | Cutting files (DXF), one per part plus the parts laid out on stock panels (grain kept along the length) | **The CNC supplier** |
-| `bom/bom.xlsx` | Bill of materials: every panel by block, pins, hook plates, pads, rubber strips, glue, finish, weights, timber schedule | You (ordering) and the supplier (quoting) |
+| `bom/bom.xlsx` | Bill of materials: every panel by block (with its thickness), carpet pieces and m² to order, hook plates, pads, screws, staples, glue, finish, weights | You (ordering) and the supplier (quoting) |
 | `3d/` | 3D model: `.3dm` (opens directly in **Rhino**), `.step` (any CAD program), `.stl`, `.glb` | Rhino review, renders |
 | `params.json` | The exact settings, so the same ramp can be made again later | Keep with the order |
 
@@ -62,13 +62,28 @@ python -m pytest -q
 
 ## The design
 
-Default values: **bed height 600, lower blocks 300, width 400, front wedge 750 (flat 150), rear blocks 750 (flat 150)**. That gives 1500 × 400 overall and two slopes of 26.3°. The material is 18 mm edge-glued solid oak.
+Default values: **bed height 600, lower blocks 300, width 400, front wedge 750 (flat 150), rear blocks 750 (flat 150)**. That gives 1500 × 400 overall and two slopes of about 26°. The default wood is edge-glued **Paulownia** (very light; the carpet protects the walking surface) with **15 mm sides, 12 mm walking boards and 9 mm for everything else**: about **3.3 kg per block**.
+
+### Weight per block (default size)
+
+| Wood | Sides / walking boards / other (mm) | A / B / C (kg) |
+|---|---|---|
+| Oak (previous default) | 18 / 18 / 18 | 11.6 / 13.7 / 11.4 |
+| Oak | 15 / 12 / 9 | 7.8 / 8.2 / 7.7 |
+| Rubberwood | 15 / 12 / 9 | 6.7 / 7.0 / 6.6 |
+| Pine | 15 / 12 / 9 | 5.7 / 5.8 / 5.6 |
+| Poplar plywood | 15 / 12 / 9 | 5.2 / 5.3 / 5.1 |
+| Poplar plywood | 12 / 12 / 9 | 4.9 / 4.9 / 4.8 |
+| **Paulownia (default)** | **15 / 12 / 9** | **3.4 / 3.3 / 3.3** |
+| Paulownia | 12 / 9 / 6 | 2.7 / 2.4 / 2.6 |
+
+Weights include the carpet (about 0.5 kg per wedge), pads and hook plates. Each thickness can be set from 9 mm (6 mm for the "other" panels) to 30 mm in 1 mm steps; the tool warns when walking boards get thin for the width, or solid side panels thinner than 12 mm.
 
 ```
                          top flat (C3)
-                       ┌───────────┐  ← bed height
+                       ┌───────────┐  ← bed height (carpet on top)
           C top wedge ╱ ╱  opening  │
-                     ╱ ╱____________│  ← 4 pins (B lid) into C's base
+                     ╱ ╱__________▐_│  ← C on pads; stopper cleat on B's lid in C's slot
    A front wedge    │      B        │
   flat (A3) ┌──────┐│  rear box     │
           ╱ ╱  open ││  (dog den /  │
@@ -80,15 +95,17 @@ Default values: **bed height 600, lower blocks 300, width 400, front wedge 750 (
 
 | Block | Panels (codes) |
 |---|---|
-| **A** front wedge (floor) | side panels A1-R / A1-L (housings, opening), slope board A2 (tread, saw bevels), top flat A3, back A4 (hook-plate recesses), bottom A5 |
-| **B** rear box (floor) | side panels B1-R / B1-L, lid B2 (4 blind pin holes), bottom B3, front B4 (hook-plate recesses), back B5 |
-| **C** top wedge (on B) | side panels C1-R / C1-L, slope board C2, top flat C3, back C4 (bevelled top if triangle), base C5 (4 through holes) |
+| **A** front wedge (floor) | side panels A1-R / A1-L (housings, opening or front hand-hold), slope board A2 (saw bevels), top flat A3, back A4 (hook-plate recesses, hand-hold), bottom A5 |
+| **B** rear box (floor) | side panels B1-R / B1-L, lid B2, bottom B3, front B4 (hook-plate recesses, hand-hold), back B5 (hand-hold), stopper cleat B6 |
+| **C** top wedge (on B) | side panels C1-R / C1-L, slope board C2, top flat C3, back C4 (hand-hold; runs down to the underside; bevelled top if triangle), bottom C5 (stops short of C4 to leave the stopper slot) |
 
 - **Top flat = 0 makes a block a triangle** (front wedge and/or top wedge).
-- **Joinery:** glued housings (dados, about a third of the board thickness, 6 mm in 18 mm boards); no visible screws. The slope boards get two saw bevels (toe level with the floor, top plumb), so the surfaces meet the floor and the landing without steps or gaps.
-- **Anti-slip tread:** rubber strips glued into routed grooves (default), plain grooves, glued-on wooden cleats, or none. Grooves run the full width and their ends hide in the side housings.
-- **Locking:** C sits on 4 hardwood pins in B's lid. A hooks onto B with 2 pairs of recessed hook plates (lower A to lock, lift to release). A and B stand on 3 mm anti-slip pads.
-- **Timber sizes are generalised:** choose the species and one standard board thickness (15/18/20/22/26 mm). Housing depth, pin size and hole sizes follow from it. Grain runs along every part's length and is kept along the stock panel when nesting.
+- **Three board thicknesses:** side panels (they carry the load and hold the housings), walking boards (slope boards and landings) and everything else (lid, bottoms, fronts, backs, cleat). Each part's thickness is on its cut file, in the BOM and in the parts list, and the nesting uses one stack of stock panels per thickness.
+- **Joinery:** glued housings (dados, about a third of the side panel thickness, 5 mm in 15 mm sides); no visible screws. The slope boards get two saw bevels (toe level with the floor, top plumb), so the surfaces meet the floor and the landing without steps or gaps.
+- **Anti-slip carpet:** one piece of ribbed needle-punch carpet per wedge, over the slope and the landing, between the side rails. Cut it 20 mm oversize, glue it down, staple the ends and trim flush. Ribs run across the slope. Set the walking surface to "none" for bare wood.
+- **Feet and locking:** all three blocks stand on the same 3 mm anti-slip pads. C stands on B's lid; a small **stopper cleat** glued and screwed on the lid sits in a slot in C's underside (between C's bottom and its back panel, 1 mm clear all round), so C can't slide forwards, backwards or sideways; lift C straight up to take it off. A hooks onto B with 2 pairs of recessed hook plates (lower A to lock, lift to release).
+- **Hand-holds:** a 110 × 32 slot (adjustable) near the top of every end panel (A back, B front and back, C back), and near the toe of each wedge in the side panel without a cabinet opening (on the side with the opening, the opening is the grip). They can be switched off.
+- **Wood:** choose the species (including light Paulownia, Poplar and plywood). Grain runs along every part's length and is kept along the stock panel when nesting.
 
 "Right" and "left" are as seen standing at the floor end facing the bed.
 
@@ -97,22 +114,21 @@ Default values: **bed height 600, lower blocks 300, width 400, front wedge 750 (
   - slope over 38°;
   - top flat between 0 and 3 board thicknesses;
   - upper or lower block under 150 mm;
-  - grooves too deep (over 1/4 of the board) or wider than their spacing;
   - a part longer than the stock panel.
 - **Warnings** still allow export:
   - slope over 30°;
   - walkway under 300 mm;
   - box interior under 200 mm high;
-  - opening too small to fit, so it is omitted.
+  - opening or hand-hold too small to fit, so it is omitted;
+  - walking boards thin for the width, solid side panels under 12 mm, side rails barely above the carpet.
 
 ## For the CNC shop: DXF layers
 
 | Layer | Meaning |
 |---|---|
 | `CUT_OUTSIDE` | Through cut, cutter outside the line (part profile) |
-| `CUT_INSIDE` | Through cut, cutter inside the line (cabinet opening; true arcs) |
-| `POCKET_6MM`, `POCKET_3MM`, `POCKET_2.5MM` | Pockets from the face shown: housings, tread grooves (open at both edges), hook-plate recesses |
-| `DRILL_10.2MM_14DEEP` / `DRILL_10.5MM` | Blind pin holes (box lid) / through holes (top wedge base) |
+| `CUT_INSIDE` | Through cut, cutter inside the line (cabinet openings and hand-hold slots; true arcs) |
+| `POCKET_5MM`, `POCKET_2.5MM` | Pockets from the face shown: housings, hook-plate recesses |
 | `BEVEL_NOCUT` | Where a saw bevel meets the face shown (secondary saw operation) |
 | `GRAIN_NOCUT` | Grain direction (keep along the stock length) |
 | `LABEL_NOCUT`, `SHEET_NOCUT` | Reference only |
@@ -143,6 +159,7 @@ To add a parameter, add a `Field` in `params.py` (with `json_schema_extra` for t
 
 ## Known limitations / next steps
 - **Bevels are a saw operation.** The two bevels on each slope board (and on C's back panel when C is a triangle) are made on a saw after CNC cutting. They are marked on the cut files and drawings.
-- **Nesting uses bounding boxes.** It is good for quoting; the shop's CAM may nest tighter. The default ramp needs 2 stock panels of 2440 × 1220 (about 48% used). Nesting several orders together is the main saving.
+- **Nesting uses bounding boxes,** one stack per board thickness. It is good for quoting; the shop's CAM may nest tighter. The default ramp needs 3 stock panels of 2440 × 1220 (one each of 15, 12 and 9 mm), mostly part-used; setting all three thicknesses the same cuts that to 2. Nesting several orders together is the main saving.
+- **Carpet** is bought by the m² (the BOM gives each piece and the total). Check the supplier's thickness and weight per m² and enter them, so the weights and heights are right.
 - **Hook plates** are standard interlocking flush-mount panel connectors (about 60 × 40 mm a pair). Check the exact model with the supplier and adjust the recess if theirs differs.
 - **Ordering platform (future).** It wraps `/api/preview` in a customer-facing UI with a restricted parameter set, adds pricing (prices are already parameters), and calls `export_all` when an order is placed.

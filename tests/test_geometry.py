@@ -3,6 +3,7 @@ import math
 import numpy as np
 import pytest
 
+from ramp.geom2d import loop_area
 from ramp.geometry import DesignError, build_design
 from ramp.params import NOSE, RampParams
 
@@ -26,6 +27,7 @@ def test_heights_flush_and_footprint_exact():
     h1 = p.lower_height
     assert _zmax(_solid(d, "A3")) == pytest.approx(h1)          # front landing
     assert _zmax(_solid(d, "B2")) == pytest.approx(h1)          # box lid: flush with the landing
+    assert _zmax(_solid(d, "B6")) == pytest.approx(h1 + d.derived.stop_height)  # stopper cleat on the lid
     assert _zmax(_solid(d, "C3")) == pytest.approx(p.height)    # top landing at bed height
     wood = np.vstack([s.mesh()[0] for s in d.solids if s.material == "wood"])
     assert wood[:, 0].min() == pytest.approx(0, abs=1e-6)
@@ -40,7 +42,7 @@ def test_slope_angles_follow_the_parameters():
     d = build_design(p).derived
     assert d.front.angle_deg == pytest.approx(math.degrees(math.atan2(p.lower_height - NOSE,
                                                                        p.front_length - p.front_flat)))
-    assert d.top.angle_deg == pytest.approx(math.degrees(math.atan2(p.height - p.lower_height - NOSE,
+    assert d.top.angle_deg == pytest.approx(math.degrees(math.atan2(p.height - p.lower_height - d.pad - NOSE,
                                                                      p.rear_length - p.top_flat)))
 
 
@@ -54,7 +56,7 @@ def test_triangle_mode():
     assert d.derived.front.triangle and d.derived.top.triangle
 
 
-@pytest.mark.parametrize("kw", [dict(front_flat=20), dict(top_flat=40)])
+@pytest.mark.parametrize("kw", [dict(front_flat=20), dict(top_flat=30)])
 def test_flat_between_zero_and_three_boards_is_rejected(kw):
     with pytest.raises(DesignError):
         build_design(RampParams(**kw))
@@ -67,16 +69,45 @@ def test_impossible_designs_are_rejected(kw):
         build_design(RampParams(**kw))
 
 
-def test_pins_line_up_with_the_base_holes():
-    d = build_design(RampParams())
-    pins = next(s for s in d.trims if s.code == "D-B")
-    pin_xy = sorted((round(c[0], 3), round(c[1], 3)) for c in
-                    (pr.frame.to_world([[(pr.outer[0][0] + pr.outer[1][0]) / 2, pr.outer[0][1], 0]])[0]
-                     for pr in pins.prisms))
-    base = _solid(d, "C5").prisms[0]
-    hole_xy = sorted((round(c[0], 3), round(c[1], 3)) for c in
-                     (base.frame.to_world([[(h[0][0] + h[1][0]) / 2, h[0][1], 0]])[0] for h in base.holes))
-    assert len(pin_xy) == 4 and pin_xy == hole_xy
+def test_top_block_stands_on_pads_and_stopper_locks_it():
+    p = RampParams()
+    d = build_design(p)
+    pads = next(s for s in d.trims if s.code == "F-C")
+    v, _ = pads.mesh()
+    assert v[:, 2].min() == pytest.approx(p.lower_height)          # C's pads stand on B's lid
+    assert len(pads.prisms) == 4
+    cv, _ = _solid(d, "B6").mesh()
+    bottom, back = _solid(d, "C5").mesh()[0], _solid(d, "C4").mesh()[0]
+    # the cleat sits between C's bottom and C's back panel, with clearance, and reaches above their lower edges
+    assert bottom[:, 0].max() < cv[:, 0].min() < cv[:, 0].max() < back[:, 0].min()
+    assert cv[:, 2].max() > bottom[:, 2].min() + 5 and cv[:, 2].max() > back[:, 2].min() + 5
+    assert not any(s.code == "D-B" for s in d.trims)               # no more pins
+    assert sum(h.qty for h in d.hardware if h.code == "H4") == 12
+
+
+def test_handholds_front_and_rear_of_every_block():
+    d = build_design(RampParams())                                 # opening on the right side
+    for code in ("A4", "B4", "B5", "C4"):                          # end panels: one slot each
+        assert len(_flat(d, code).cutouts) == 1, code
+    for block in "AC":                                             # wedge fronts: slot in the left side panel
+        assert len(_flat(d, f"{block}1-L").cutouts) == 1
+        assert len(_flat(d, f"{block}1-R").cutouts) == 1           # the cabinet opening is the grip
+    d = build_design(RampParams(handholds=False))
+    assert not any(_flat(d, c).cutouts for c in ("A4", "B4", "B5", "C4", "A1-L", "C1-L"))
+
+
+def test_three_thicknesses_and_lighter_blocks():
+    heavy = build_design(RampParams(species="Oak", side_thickness=18, deck_thickness=18, panel_thickness=18))
+    light = build_design(RampParams())
+    th = {f.code: f.thickness for f in light.flats}
+    assert th["A1-R"] == 15 and th["A2"] == 12 and th["C3"] == 12 and th["B2"] == 9 and th["B6"] == 9
+    assert all(b.weight_kg < 4.0 for b in light.blocks)
+    assert all(h.weight_kg > 2.5 * l_.weight_kg for h, l_ in zip(heavy.blocks, light.blocks))
+
+
+def test_legacy_params_still_load():
+    p = RampParams(**{"thickness": 18, "tread": "rubber strips", "tread_pitch": 50})
+    assert (p.side_thickness, p.deck_thickness, p.panel_thickness, p.tread) == (18, 18, 18, "carpet")
 
 
 def test_hook_plate_recesses_face_to_face():
@@ -85,7 +116,8 @@ def test_hook_plate_recesses_face_to_face():
     def recess_centres(code):
         prisms = _solid(d, code).prisms
         thin = min(prisms, key=lambda pr: pr.w1 - pr.w0)       # the 2.5 mm layer with the recesses
-        return sorted((round(np.mean([q[0] for q in h]), 2), round(np.mean([q[1] for q in h]), 2)) for h in thin.holes)
+        recs = [h for h in thin.holes if max(q[0] for q in h) - min(q[0] for q in h) < 60]   # not the hand-hold
+        return sorted((round(np.mean([q[0] for q in h]), 2), round(np.mean([q[1] for q in h]), 2)) for h in recs)
 
     a, b = recess_centres("A4"), recess_centres("B4")
     assert len(a) == 2 and a == b
@@ -95,27 +127,32 @@ def test_hook_plate_recesses_face_to_face():
 def test_opening_sides(side, expect):
     d = build_design(RampParams(opening_side=side))
     for block in "ABC":
-        got = {hand for hand in "RL" if _flat(d, f"{block}1-{hand}").cutouts}
+        got = {hand for hand in "RL" if any(abs(loop_area(c)) > 20000 for c in _flat(d, f"{block}1-{hand}").cutouts)}
         assert got == expect
 
 
-def test_tread_strips_and_grain():
+def test_carpet_and_grain():
     p = RampParams()
     d = build_design(p)
-    strips = next(h for h in d.hardware if h.code == "T1")
-    assert strips.qty == d.tread_pieces > 0
-    assert strips.length == pytest.approx(d.derived.span)
+    pieces = [h for h in d.hardware if h.code in ("T1", "T2")]
+    assert len(pieces) == d.tread_pieces == 2
+    carpet = next(s for s in d.trims if s.code == "T-C")
+    v, _ = carpet.mesh()
+    assert v[:, 2].max() == pytest.approx(p.height + p.carpet_thickness, abs=0.1)   # landing + carpet
+    assert v[:, 1].min() > p.side_thickness and v[:, 1].max() < p.width - p.side_thickness
     assert all(f.grain == "x" for f in d.flats)
-    assert len(d.flats) == 18
+    assert len(d.flats) == 19
+    assert not build_design(RampParams(tread="none")).tread_pieces
 
 
 @pytest.mark.parametrize("kw", [
-    dict(height=300, lower_height=150, width=250, front_length=300, rear_length=300, front_flat=0, top_flat=0,
-         thickness=15, opening_margin=15, opening_radius=0),
+    dict(height=310, lower_height=150, width=250, front_length=300, rear_length=300, front_flat=0, top_flat=0,
+         side_thickness=12, deck_thickness=9, panel_thickness=6, opening_margin=15, opening_radius=0),
     dict(height=1000, lower_height=500, width=800, front_length=1500, rear_length=1500, front_flat=600,
-         top_flat=600, thickness=26, side_lip=50),
-    dict(tread="grooves", tread_width=10, tread_pitch=35), dict(tread="wooden cleats", tread_depth=8),
-    dict(tread="none", hook_plates=False, foot_pads=False), dict(thickness=20, species="Teak"),
+         top_flat=600, side_thickness=30, deck_thickness=26, panel_thickness=22, side_lip=50),
+    dict(carpet_thickness=10, side_lip=20), dict(opening_side="none"), dict(opening_side="both", top_flat=0),
+    dict(tread="none", hook_plates=False, foot_pads=False, handholds=False),
+    dict(side_thickness=20, deck_thickness=20, panel_thickness=20, species="Teak"),
 ])
 def test_extremes_and_options_build(kw):
     d = build_design(RampParams(**kw))

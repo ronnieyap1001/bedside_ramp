@@ -6,7 +6,10 @@
   "front_flat": 150,
   "rear_length": 750,
   "top_flat": 150,
-  "thickness": 18,
-  "species": "Oak",
-  "tread": "rubber strips"
+  "species": "Paulownia",
+  "side_thickness": 15,
+  "deck_thickness": 12,
+  "panel_thickness": 9,
+  "tread": "carpet",
+  "carpet_thickness": 6
 }
