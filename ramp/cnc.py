@@ -14,7 +14,7 @@ Layer convention (also written into each file's properties):
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import ezdxf
@@ -227,10 +227,21 @@ class Nesting:
     placements: list[Placement]
     utilisation: float      # 0..1 of stock area used by parts
     unplaced: list[str]
+    thickness: list[float] = field(default_factory=list)   # board thickness of each stock panel
+
+    def by_thickness(self) -> dict[float, int]:
+        out: dict[float, int] = {}
+        for t in self.thickness:
+            out[t] = out.get(t, 0) + 1
+        return dict(sorted(out.items(), reverse=True))
+
+    def describe(self) -> str:
+        return " + ".join(f"{n} × {t:g} mm" for t, n in self.by_thickness().items())
 
 
 def nest(design: Design) -> Nesting:
-    """Bounding-box nesting. With keep_grain, parts keep their grain (x) along the stock length."""
+    """Bounding-box nesting, one set of stock panels per board thickness.
+    With keep_grain, parts keep their grain (x) along the stock length."""
     p = design.params
     g, m = p.part_gap, p.sheet_margin
     W = p.sheet_length - 2 * m + g
@@ -240,14 +251,17 @@ def nest(design: Design) -> Nesting:
         for i in range(part.qty):
             w, h = part.size
             items.append((part, i, w, h))
-    items.sort(key=lambda it: (it[2] * it[3], it[2]), reverse=True)
+    items.sort(key=lambda it: (-it[0].thickness, -(it[2] * it[3]), -it[2]))
 
     bins: list[_MaxRects] = []
+    bin_t: list[float] = []
     placements: list[Placement] = []
     unplaced: list[str] = []
     for part, i, w, h in items:
         placed = False
         for si, b in enumerate(bins):
+            if bin_t[si] != part.thickness:
+                continue
             r = b.insert(w + g, h + g)
             if r:
                 placements.append(Placement(part, i, si, r[0] + m, r[1] + m, r[2]))
@@ -260,10 +274,11 @@ def nest(design: Design) -> Nesting:
                 unplaced.append(part.code)
                 continue
             bins.append(b)
+            bin_t.append(part.thickness)
             placements.append(Placement(part, i, len(bins) - 1, r[0] + m, r[1] + m, r[2]))
     used = sum(pl.part.area_m2 for pl in placements) * 1e6
     util = used / (max(len(bins), 1) * p.sheet_length * p.sheet_width)
-    return Nesting(len(bins), placements, util, unplaced)
+    return Nesting(len(bins), placements, util, unplaced, bin_t)
 
 
 def write_nesting_dxf(design: Design, nesting: Nesting, out_dir: Path) -> list[Path]:
@@ -278,7 +293,7 @@ def write_nesting_dxf(design: Design, nesting: Nesting, out_dir: Path) -> list[P
             if pl.sheet == si:
                 draw_part(msp, pl.part, pl)
         _note(doc, design, f"Nesting {si + 1}/{nesting.sheets} | stock {p.sheet_length:g} x {p.sheet_width:g} x "
-                           f"{p.thickness} mm {p.species} | grain along the stock length")
+                           f"{nesting.thickness[si]:g} mm {p.species} | grain along the stock length")
         path = out_dir / f"nesting_sheet_{si + 1:02d}.dxf"
         doc.saveas(path)
         paths.append(path)

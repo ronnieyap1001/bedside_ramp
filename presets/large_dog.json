@@ -6,7 +6,9 @@
   "front_flat": 200,
   "rear_length": 900,
   "top_flat": 220,
-  "thickness": 20,
-  "species": "Beech",
+  "species": "Poplar plywood",
+  "side_thickness": 18,
+  "deck_thickness": 15,
+  "panel_thickness": 12,
   "opening_side": "both"
 }

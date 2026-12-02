@@ -12,8 +12,9 @@ from ramp.params import RampParams
 from ramp.rhino import write_3dm
 
 VARIANTS = [{}, dict(front_flat=0, top_flat=0, opening_side="both", side_lip=0),
-            dict(tread="wooden cleats", tread_depth=8, thickness=26, hook_plates=False),
-            dict(height=1000, lower_height=500, width=800, front_length=1500, rear_length=1500, thickness=15)]
+            dict(tread="none", side_thickness=26, deck_thickness=26, panel_thickness=26, hook_plates=False, foot_pads=False),
+            dict(height=1000, lower_height=500, width=800, front_length=1500, rear_length=1500, side_thickness=12,
+                 deck_thickness=9, panel_thickness=6)]
 HAS_OCC = importlib.util.find_spec("build123d") is not None
 
 
@@ -75,17 +76,21 @@ def test_rhino_file_has_every_solid_in_place(tmp_path):
 
 def test_bom_counts():
     design, _, _, bom = prepare(RampParams())
-    assert len([ln for ln in bom.lines if ln.category == "Panel"]) == 18
+    assert len([ln for ln in bom.lines if ln.category == "Panel"]) == 19
     by_code = {ln.part_no: ln for ln in bom.lines}
-    assert by_code["H1"].qty == 4                                   # pins
+    assert "H1" not in by_code                                      # no pins any more
     assert by_code["H2"].qty == 2                                   # hook plate pairs
-    assert by_code["T1"].qty == design.tread_pieces
+    assert by_code["H4"].qty == 12                                  # pads under all 3 blocks
+    assert by_code["T3"].unit == "m²" and by_code["T3"].qty > 0.5   # carpet to order
     assert "Weight A / B / C (kg)" in bom.summary
 
 
 def test_nesting_keeps_grain_and_does_not_overlap():
     design, _, nesting, _ = prepare(RampParams())
     assert not nesting.unplaced
+    assert sorted(nesting.by_thickness()) == [9, 12, 15]            # one stack of stock per thickness
+    for pl in nesting.placements:
+        assert pl.part.thickness == nesting.thickness[pl.sheet]
     assert not any(pl.rotated for pl in nesting.placements)          # grain stays along the stock length
     p = design.params
     rects = []

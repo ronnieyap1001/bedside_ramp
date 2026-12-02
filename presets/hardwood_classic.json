@@ -1,0 +1,13 @@
+{
+  "height": 600,
+  "lower_height": 300,
+  "width": 400,
+  "front_length": 750,
+  "front_flat": 150,
+  "rear_length": 750,
+  "top_flat": 150,
+  "species": "Oak",
+  "side_thickness": 18,
+  "deck_thickness": 18,
+  "panel_thickness": 18
+}

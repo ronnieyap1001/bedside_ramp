@@ -5,8 +5,5 @@
   "front_length": 600,
   "front_flat": 0,
   "rear_length": 600,
-  "top_flat": 0,
-  "tread": "grooves",
-  "tread_width": 10,
-  "tread_pitch": 35
+  "top_flat": 0
 }
