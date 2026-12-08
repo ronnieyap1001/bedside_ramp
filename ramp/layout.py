@@ -1,11 +1,13 @@
 """Where the ramp stands next to the bed: block arrangement, a sample bed, and the size calculator.
 
 Room coordinates are the assembly coordinates of B and C (X along B/C towards their high end, Y across,
-Z up). Only A moves in the L arrangement: it turns 90° about a vertical axis so that one of its side panels
-stands against B's front panel, with its top flat (the landing) right in front of C's toe.
+Z up). Only A moves in the L arrangement: it turns 90° about a vertical axis and stands with its back
+against one side panel of B, flush with B's front, so its landing is level with C's toe. B and C stand
+end-on to the bed; A runs parallel to the bed edge.
 
-Nothing here changes the parts except what the arrangement itself needs (handled in geometry.py:
-no rail and hook-plate recesses on A's side that touches B). The bed is preview-only.
+The ramp can stand at the long side of the bed or at its foot (front) end. Nothing here changes the parts
+except what the L itself needs (handled in geometry.py: hook plates on B's side panel, no rail on that side
+of C next to A's landing). The bed is preview-only.
 """
 from __future__ import annotations
 
@@ -36,12 +38,12 @@ def block_transforms(p: RampParams) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """(rotation, translation) per block, mapping assembly coordinates to room coordinates."""
     eye, zero = np.eye(3), np.zeros(3)
     out = {"A": (eye, zero), "B": (eye, zero), "C": (eye, zero)}
-    if p.layout.startswith("L"):
+    if p.layout == "L":
         LA, W = p.front_length, p.width
-        if p.bed_side == "left":      # A's right side against B's front; A sticks out to -Y (away from the bed)
-            out["A"] = (_rot(90), np.array([LA, W - LA, 0.0]))
-        else:                         # A's left side against B's front; A sticks out to +Y
-            out["A"] = (_rot(-90), np.array([LA - W, LA, 0.0]))
+        if p.bed_side == "right":     # A on B's right (-Y): its back against B's right side panel
+            out["A"] = (_rot(90), np.array([LA + W, -LA, 0.0]))
+        else:                         # A on B's left (+Y)
+            out["A"] = (_rot(-90), np.array([LA, W + LA, 0.0]))
     return out
 
 
@@ -74,37 +76,68 @@ class Footprint:
     y0: float
     x1: float
     y1: float
-    along_bed: float          # length of the ramp along the bed side (0 for end-on)
-    into_room: float          # how far it sticks out from the bed side
+    along_bed: float          # length of the ramp along the bed edge it stands at
+    into_room: float          # how far it sticks out from that edge
     bed: tuple[float, float, float, float]    # bed rectangle x0, y0, x1, y1
-    head_space: float         # along-bed arrangements: space left at the head end (negative = too long)
+    head_space: float         # space left along the bed edge (negative = too long)
+    bed_axis: str = "y"       # room axis of the bed's length (foot → head)
+    head_sign: int = 1        # +1: the head is at the + end of that axis
     notes: list[str] = field(default_factory=list)
 
 
-def footprint(p: RampParams) -> Footprint:
+def ramp_box(p: RampParams) -> tuple[float, float, float, float]:
     LA, LB, W = p.front_length, p.rear_length, p.width
-    L = LA + LB
+    if p.layout == "L":
+        return (LA, -LA, LA + LB, W) if p.bed_side == "right" else (LA, 0.0, LA + LB, W + LA)
+    return 0.0, 0.0, LA + LB, W
+
+
+def edge_room(p: RampParams) -> float:
+    """Length of bed edge the ramp may use: the side minus the gap kept at the foot, or the whole foot end."""
+    return p.bed_length - p.foot_clearance if p.bed_edge == "side" else p.bed_width
+
+
+def arrangement_text(p: RampParams) -> str:
+    edge = "foot end" if p.bed_edge == "foot" else "side"
+    if p.layout == "L":
+        return f"L at the bed's {edge}: B and C end-on, A on their {p.bed_side}"
+    if p.layout == "straight, alongside":
+        return f"straight, alongside the bed's {edge}, bed on the ramp's {p.bed_side}"
+    return f"straight, end-on to the bed's {edge}"
+
+
+def footprint(p: RampParams) -> Footprint:
+    x0, y0, x1, y1 = ramp_box(p)
     fc, bl, bw = p.foot_clearance, p.bed_length, p.bed_width
-    if p.layout.startswith("L"):
-        x0, x1 = LA - W, L
-        y0, y1 = (W - LA, W) if p.bed_side == "left" else (0.0, LA)
-    else:
-        x0, x1, y0, y1 = 0.0, L, 0.0, W
-    notes = []
-    if p.layout == "straight, end-on":
-        # C's high end meets the side of the bed; bed length runs along Y, foot end at y = -fc
-        bed = (L, -fc, L + bw, -fc + bl)
-        along, into = W, L
-        head = bl - fc - W
-        notes.append(f"The ramp sticks out {L:g} mm from the side of the bed.")
-    else:
-        foot = x0 - fc
-        bed = (foot, W, foot + bl, W + bw) if p.bed_side == "left" else (foot, -bw, foot + bl, 0.0)
-        along = x1 - x0
-        into = (y1 - y0)
-        head = bl - fc - along
-        notes.append(f"{along:g} mm along the bed, {into:g} mm out into the room.")
-    return Footprint(x0, y0, x1, y1, along, into, bed, head, notes)
+    alongside = p.layout == "straight, alongside"
+    foot_edge = p.bed_edge == "foot"
+    if alongside:                     # the bed edge runs along X, the bed beside the ramp in Y
+        along, into = x1 - x0, y1 - y0
+        left = p.bed_side == "left"
+        if foot_edge:                 # foot end along the ramp (centred), bed length away from it in Y
+            xc = (x0 + x1) / 2
+            bed = (xc - bw / 2, y1, xc + bw / 2, y1 + bl) if left else (xc - bw / 2, y0 - bl, xc + bw / 2, y0)
+            axis, sign = "y", (1 if left else -1)
+        else:                         # long side along the ramp, the foot fc before the low end, head beyond
+            foot = x0 - fc
+            bed = (foot, y1, foot + bl, y1 + bw) if left else (foot, y0 - bw, foot + bl, y0)
+            axis, sign = "x", 1
+    else:                             # end-on and L: the bed edge runs along Y, the bed ahead of C's high end
+        along, into = y1 - y0, x1 - x0
+        if foot_edge:                 # foot end across the ramp (centred), bed length away in X
+            yc = (y0 + y1) / 2
+            bed = (x1, yc - bw / 2, x1 + bl, yc + bw / 2)
+            axis, sign = "x", 1
+        elif p.layout == "L" and p.bed_side == "left":     # A on +Y points to the foot: head towards -Y
+            bed = (x1, y1 + fc - bl, x1 + bw, y1 + fc)
+            axis, sign = "y", -1
+        else:                         # low end (or A) towards the foot at -Y, fc short of it
+            bed = (x1, y0 - fc, x1 + bw, y0 - fc + bl)
+            axis, sign = "y", 1
+    head = edge_room(p) - along
+    edge = "foot end" if foot_edge else "side"
+    notes = [f"{along:g} mm along the bed's {edge}, {into:g} mm out into the room."]
+    return Footprint(x0, y0, x1, y1, along, into, bed, head, axis, sign, notes)
 
 
 def _box(code, name, x0, y0, x1, y1, z0, z1, color, r=0.0) -> SolidPart:
@@ -129,29 +162,27 @@ def bed_parts(p: RampParams) -> list[SolidPart]:
     top = p.bed_height
     m = min(MATTRESS, top * 0.45)
     base_top = top - m
-    end_on = p.layout == "straight, end-on"
-    # along = the bed's length axis: Y for end-on, X otherwise; head at the far (+) end
-    parts = [_box("BED1", "Bed base", bx0, by0, bx1, by1, 0.0, base_top, frame, 20.0),
-             _box("BED2", "Mattress", bx0 + 10, by0 + 10, bx1 - 10, by1 - 10, base_top, top, mattress, 40.0)]
+    bl, bw = p.bed_length, p.bed_width
+
+    def box(code, name, u0, u1, v0, v1, z0, z1, color, r):
+        """u: along the bed from the foot (0) to the head (bl); v: across (0..bw)."""
+        if fp.bed_axis == "x":
+            xs = (bx0 + u0, bx0 + u1) if fp.head_sign > 0 else (bx1 - u1, bx1 - u0)
+            ys = (by0 + v0, by0 + v1)
+        else:
+            ys = (by0 + u0, by0 + u1) if fp.head_sign > 0 else (by1 - u1, by1 - u0)
+            xs = (bx0 + v0, bx0 + v1)
+        return _box(code, name, xs[0], ys[0], xs[1], ys[1], z0, z1, color, r)
+
     ht, hh = HEADBOARD
-    if end_on:
-        L = by1 - by0
-        parts.append(_box("BED3", "Headboard", bx0 - 20, by1, bx1 + 20, by1 + ht, 0.0, top + hh, frame, 10.0))
-        parts.append(_box("BED4", "Duvet", bx0 - 25, by0 - 25, bx1 + 25, by0 + 0.68 * L, top - 160, top + 35, linen, 30.0))
-        w = bx1 - bx0
-        for i in (0, 1):
-            cx = bx0 + w * (0.27 + 0.46 * i)
-            parts.append(_box(f"BED{5 + i}", "Pillow", cx - 0.2 * w, by1 - 420, cx + 0.2 * w, by1 - 70, top, top + 120,
-                              linen, 50.0))
-    else:
-        L = bx1 - bx0
-        parts.append(_box("BED3", "Headboard", bx1, by0 - 20, bx1 + ht, by1 + 20, 0.0, top + hh, frame, 10.0))
-        parts.append(_box("BED4", "Duvet", bx0 - 25, by0 - 25, bx0 + 0.68 * L, by1 + 25, top - 160, top + 35, linen, 30.0))
-        w = by1 - by0
-        for i in (0, 1):
-            cy = by0 + w * (0.27 + 0.46 * i)
-            parts.append(_box(f"BED{5 + i}", "Pillow", bx1 - 420, cy - 0.2 * w, bx1 - 70, cy + 0.2 * w, top, top + 120,
-                              linen, 50.0))
+    parts = [box("BED1", "Bed base", 0, bl, 0, bw, 0.0, base_top, frame, 20.0),
+             box("BED2", "Mattress", 10, bl - 10, 10, bw - 10, base_top, top, mattress, 40.0),
+             box("BED3", "Headboard", bl, bl + ht, -20, bw + 20, 0.0, top + hh, frame, 10.0),
+             box("BED4", "Duvet", -25, 0.68 * bl, -25, bw + 25, top - 160, top + 35, linen, 30.0)]
+    for i in (0, 1):
+        c = bw * (0.27 + 0.46 * i)
+        parts.append(box(f"BED{5 + i}", "Pillow", bl - 420, bl - 70, c - 0.2 * bw, c + 0.2 * bw, top, top + 120,
+                         linen, 50.0))
     return parts
 
 
@@ -165,9 +196,11 @@ def room_warnings(p: RampParams) -> list[str]:
         out.append(f"The top landing (with pads and carpet) is {abs(diff):.0f} mm {'above' if diff > 0 else 'below'} "
                    f"the mattress top. Use the size calculator, or set the bed height to "
                    f"{p.bed_height - d.pad - d.carpet:.0f}.")
-    if p.layout != "straight, end-on" and fp.head_space < 0:
-        out.append(f"Along the bed the ramp needs {fp.along_bed:g} mm, {-fp.head_space:.0f} mm more than the bed "
-                   f"length minus the {p.foot_clearance:g} mm gap at the foot. Try the L arrangement or a shorter ramp.")
+    if fp.head_space < 0:
+        room = (f"the bed length minus the {p.foot_clearance:g} mm gap at the foot" if p.bed_edge == "side"
+                else "the bed width")
+        out.append(f"Along the bed the ramp needs {fp.along_bed:g} mm, {-fp.head_space:.0f} mm more than {room}. "
+                   f"Try another arrangement or a shorter ramp.")
     return out
 
 
@@ -197,7 +230,7 @@ def suggest(p: RampParams, dog: str = "medium (10-25 kg)", max_slope: float | No
     h1 = round(H / 2 / 10) * 10
     h2 = H - h1 - pad
     W = spec["width"]
-    l_mode = p.layout.startswith("L")
+    l_mode = p.layout == "L"
     front_flat = max(spec["front_flat"], W) if l_mode else spec["front_flat"]
     top_flat = spec["top_flat"]
     tan = math.tan(math.radians(slope))
@@ -211,28 +244,32 @@ def suggest(p: RampParams, dog: str = "medium (10-25 kg)", max_slope: float | No
     d = derive(q)
     notes = []
     total = front_len + rear_len
-    if p.layout == "straight, end-on":
-        notes.append(f"Overall length {total:g} mm, all of it sticking out from the side of the bed.")
+    edge = "foot end" if p.bed_edge == "foot" else "side"
+    avail = edge_room(p)
+    room_txt = (f"bed {p.bed_length:g} minus {p.foot_clearance:g} mm kept clear at the foot" if p.bed_edge == "side"
+                else "the bed width")
+    notes.append(f"Overall ramp length (A + B) {total:g} mm.")
+    notes.append(f"Along the bed's {edge}: {fp.along_bed:g} mm of the {avail:g} mm available ({room_txt}); "
+                 f"{fp.into_room:g} mm out into the room.")
+    if fp.head_space < 0:
+        alt = []
+        if p.layout == "straight, alongside":
+            alt.append(f"the L needs only {front_len + W:g} mm along the bed")
+            room, rise = avail - front_flat - top_flat, (h1 - NOSE) + (h2 - NOSE)
+        else:                          # L (end-on always fits along)
+            alt.append(f"straight end-on needs only {W:g} mm along the bed")
+            room, rise = avail - W - front_flat, h1 - NOSE
+        if room > 0:
+            need = math.degrees(math.atan(rise / room))
+            alt.append(f"a {need:.0f}° slope would fit" + (" (steep for most dogs)" if need > 30 else ""))
+        notes.append("It does not fit: " + "; ".join(alt) + ".")
     else:
-        avail = p.bed_length - p.foot_clearance
-        notes.append(f"Along the bed: {fp.along_bed:g} mm of the {avail:g} mm available "
-                     f"(bed {p.bed_length:g} minus {p.foot_clearance:g} mm kept clear at the foot).")
-        if fp.head_space < 0:
-            alt = []
-            if not l_mode:
-                alt.append(f"the L arrangement needs only {W + rear_len:g} mm along the bed")
-            # the slope that would just fit along the bed
-            room = avail - (W if l_mode else front_flat) - top_flat
-            rise = (h2 - NOSE) + (0 if l_mode else (h1 - NOSE))
-            if room > 0:
-                need = math.degrees(math.atan(rise / room))
-                alt.append(f"a {need:.0f}° slope would fit" + (" (steep for most dogs)" if need > 30 else ""))
-            notes.append("It does not fit: " + "; ".join(alt) + "." if alt else "It does not fit.")
-        else:
-            notes.append(f"{fp.head_space:.0f} mm left at the head end.")
+        notes.append(f"{fp.head_space:.0f} mm of the bed's {edge} left over.")
+    if p.bed_edge == "side":
         notes.append("Keeping the low end back from the foot of the bed means nobody walks round the corner into it.")
     if l_mode:
-        notes.append(f"In the L the dog turns on A's top flat, so it is set to the ramp width ({W:g} mm).")
+        notes.append(f"In the L the dog turns where A's landing meets C's toe, so A's top flat is set to the ramp "
+                     f"width ({W:g} mm).")
     notes.append(f"Top landing {top_flat:g} mm: room for the dog to stand fully before stepping onto the bed.")
     return {
         "params": sug,

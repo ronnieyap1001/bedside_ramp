@@ -7,7 +7,7 @@ A dog ramp made of **3 light wooden cabinet blocks**: a front wedge, a rear box,
 ## How to use it (no installing anything)
 
 1. **Open https://bedside-ramp.vercel.app** in any browser (Mac, Windows, iPad).
-2. **Size it with the calculator.** Under *Arrangement* choose how the ramp stands next to the bed (end-on, along the bed, or an L) and which side the bed is on; under *Bed (preview)* enter the mattress height and bed size. In the **Size calculator** card pick the dog's size and press *Suggest sizes*: it gives the block heights, lengths, both top flats, the overall length and whether it fits along the bed. *Apply to the ramp* fills them in.
+2. **Size it with the calculator.** Under *Arrangement* choose how the ramp stands next to the bed (end-on, alongside, or an L), at the bed's side or foot end, and which side; under *Bed (preview)* enter the mattress height and bed size. In the **Size calculator** card pick the dog's size and press *Suggest sizes*: it gives the block heights, lengths, both top flats, the overall length and whether it fits along the bed. *Apply to the ramp* fills them in.
    Then fine-tune the numbers on the left: block lengths, flat tops (0 = triangle), width, wood and the three board thicknesses, carpet, hand-holds, cabinet openings, screws…
    The 3D model, the key figures (both slopes, walkway width, box interior, weight of each block, stock panels needed) and the parts list update by themselves.
    - A **yellow note** is advice (for example "walkway is narrow").
@@ -118,11 +118,13 @@ Every fastener is in the 3D model, the BOM (one line per block and size) and the
 
 | Arrangement | How it stands | Footprint (default sizes) |
 |---|---|---|
-| **Straight, end-on** | C's high end meets the side of the bed; the dog walks straight on | 400 along the bed, 1500 into the room |
-| **Straight, along the bed** | The ramp runs beside the bed, climbing towards the head; the dog steps sideways onto the bed | 1500 along the bed, 400 into the room |
-| **L, along the bed** | B and C run beside the bed; A stands at right angles, one side panel against B's front, and sticks out into the room. The dog climbs A, turns on A's top flat and climbs C | W + rear length along the bed, A's length into the room |
+| **Straight, end-on** | C's high end meets the bed; the dog walks straight on | 400 along the bed, 1500 into the room |
+| **Straight, alongside** | The ramp runs parallel to the bed edge; the dog steps sideways onto the bed | 1500 along the bed, 400 into the room |
+| **L** | B and C stand end-on to the bed; A stands beside B, parallel to the bed edge, its back against B's side panel and flush with B's front. The dog climbs A, steps across from A's landing onto C's toe and turns up C | A's length + W along the bed, B's length into the room |
 
-In the L, A's top flat must be at least as long as the ramp is wide, the side panel that touches B has no rail over the landing and carries the hook-plate recesses, and it gets no cabinet opening. *Bed on the ramp's left/right* is seen standing at the low end facing up the ramp. *Gap to the foot of the bed* keeps the low end back from the foot (300 mm default) so nobody kicks it walking round the bed corner.
+*Ramp at the bed's* picks the edge: the long **side** of the bed, or the **foot** (front) end. At the side the low end (or A, in the L) points towards the foot and is kept back from it by *Gap to the foot of the bed* (300 mm default) so nobody kicks it walking round the bed corner; at the foot end the ramp is centred on it. *Bed (alongside) / A (in the L) on the* is seen standing at the low end facing up the ramp.
+
+In the L, A's top flat must be at least as long as the ramp is wide. B's side panel that A stands against carries the hook-plate recesses and gets no cabinet opening; C's side panel on that side has no rail over the first W of the slope, so the dog can step across. A itself is the same part as in the straight arrangements.
 
 The sample bed (base, mattress, duvet, pillows, headboard; size and colours adjustable) is for checking the fit only: it does not change the configuration ID or the parts. The web page warns if the top landing is more than 30 mm off the mattress top, or if the ramp is longer than the bed side.
 
@@ -132,7 +134,7 @@ For the chosen dog size (small / medium / large: slope 20° / 22° / 24°, width
 - sets the top landing so that, with pads and carpet, it is level with the mattress;
 - splits the height equally between the lower blocks and C;
 - works out each block's length from the slope plus its flat (top flat for standing before stepping onto the bed; the front flat is the mid landing, or the turning square in the L);
-- gives the overall length (A + B), the length along the bed and how far it sticks into the room, and checks it against the bed length minus the foot gap. When it does not fit it suggests the L, or the slope that would fit.
+- gives the overall length (A + B), the length along the bed and how far it sticks into the room, and checks it against the bed edge it stands at (the side minus the foot gap, or the foot end). When it does not fit it suggests another arrangement, or the slope that would fit.
 
 You can set the steepest slope yourself. "Apply to the ramp" copies the sizes into the form.
 

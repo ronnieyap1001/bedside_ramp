@@ -12,7 +12,7 @@ from ramp.params import RampParams
 from ramp.rhino import write_3dm
 
 VARIANTS = [{}, dict(front_flat=0, top_flat=0, opening_side="both", side_lip=0),
-            dict(layout="L, along the bed", front_length=1000, front_flat=400, bed_side="right"),
+            dict(layout="L", front_length=1000, front_flat=400, bed_side="right"),
             dict(tread="none", side_thickness=26, deck_thickness=26, panel_thickness=26, hook_plates=False, foot_pads=False),
             dict(height=1000, lower_height=500, width=800, front_length=1500, rear_length=1500, side_thickness=12,
                  deck_thickness=9, panel_thickness=6)]

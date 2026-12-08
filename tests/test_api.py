@@ -32,7 +32,7 @@ def test_preview_rejects_out_of_range_thickness():
 
 
 def test_suggest_endpoint_and_bed_in_preview():
-    r = client.post("/api/suggest", json={"params": {"bed_height": 550, "layout": "L, along the bed",
+    r = client.post("/api/suggest", json={"params": {"bed_height": 550, "layout": "L",
                                                      "front_length": 1000, "front_flat": 400}, "dog": "small (under 10 kg)"})
     assert r.status_code == 200
     data = r.json()

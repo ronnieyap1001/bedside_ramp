@@ -32,7 +32,7 @@ STOP_CLEAR = 1.0    # clearance around the stopper cleat on B's lid
 PLATE = (40.0, 60.0, 2.5)   # hook plate width (across), height, recess depth
 
 
-PREVIEW_ONLY = {"foot_clearance", "show_bed", "bed_height", "bed_length", "bed_width", "bed_frame_color", "bed_linen_color"}
+PREVIEW_ONLY = {"foot_clearance", "bed_edge", "show_bed", "bed_height", "bed_length", "bed_width", "bed_frame_color", "bed_linen_color"}
 
 
 def _ui(group: str, step: float = 1, unit: str = "mm", label: str | None = None):
@@ -124,15 +124,19 @@ class RampParams(BaseModel):
                                    json_schema_extra=_ui("Hand-holds", 1, label="Slot height"))
 
     # --- Arrangement (relative to the bed) ------------------------------
-    layout: Literal["straight, end-on", "straight, along the bed", "L, along the bed"] = Field(
-        "straight, end-on", description="End-on: the top landing meets the side of the bed and the dog walks straight on. "
-        "Along the bed: the ramp runs beside the bed and the dog steps sideways onto it. "
-        "L: B and C run beside the bed, A turns 90° out into the room",
+    layout: Literal["straight, end-on", "straight, alongside", "L"] = Field(
+        "straight, end-on", description="End-on: the top landing meets the bed and the dog walks straight on. "
+        "Alongside: the whole ramp runs parallel to the bed edge and the dog steps sideways onto the bed. "
+        "L: B and C stand end-on to the bed, A stands beside B parallel to the bed edge; the dog walks up A, "
+        "steps across onto C and turns up it",
         json_schema_extra=_ui("Arrangement", unit="", label="Arrangement"))
+    bed_edge: Literal["side", "foot"] = Field(
+        "side", description="Which edge of the bed the ramp stands at: the long side, or the foot (front) end",
+        json_schema_extra=_ui("Arrangement", unit="", label="Ramp at the bed's"))
     bed_side: Literal["left", "right"] = Field(
-        "left", description="Which side of the ramp the bed is on (standing at the low end, facing up the ramp). "
-        "Used by the along-the-bed and L arrangements",
-        json_schema_extra=_ui("Arrangement", unit="", label="Bed is on the ramp's"))
+        "left", description="Alongside: which side of the ramp the bed is on. L: which side of B and C the front wedge "
+        "A stands on. Both seen from the low end, facing up the ramp",
+        json_schema_extra=_ui("Arrangement", unit="", label="Bed (alongside) / A (in the L) on the"))
     foot_clearance: float = Field(300, ge=0, le=1500, description="Keep the ramp's lowest end this far back from the "
                                   "foot of the bed, so nobody kicks it walking round the bed corner",
                                   json_schema_extra=_ui("Arrangement", 10, label="Gap to the foot of the bed"))
@@ -188,6 +192,8 @@ class RampParams(BaseModel):
                     data.setdefault(k, t)
             if data.get("tread") in ("rubber strips", "grooves", "wooden cleats"):
                 data["tread"] = "carpet"
+            data["layout"] = {"straight, along the bed": "straight, alongside",
+                              "L, along the bed": "L"}.get(data.get("layout"), data.get("layout", "straight, end-on"))
             for k in ("tread_pitch", "tread_width", "tread_depth", "tread_on_flats", "price_rubber_m"):
                 data.pop(k, None)
         return data
@@ -306,7 +312,7 @@ def _check(p: RampParams, d: Derived) -> None:
         d.warnings.append(f"{d.ts:g} mm solid side panels leave only {d.ts - d.dado:g} mm behind the housings. "
                           f"12 mm or more is safer (or use plywood).")
     if p.layout.startswith("L") and p.front_flat < p.width:
-        d.errors.append(f"In the L arrangement the dog turns on the front wedge's top flat: make it at least as long "
+        d.errors.append(f"In the L arrangement the dog turns at the front wedge's top flat: make it at least as long "
                         f"as the ramp is wide ({p.width:g} mm).")
     if p.tread == "carpet" and p.side_lip < d.carpet + 3:
         d.warnings.append(f"The side rails stand only {p.side_lip - d.carpet:g} mm above the carpet.")

@@ -181,38 +181,49 @@ def test_minimum_width_200_builds():
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_l_arrangement_hook_plates_meet(side):
     from ramp.layout import arranged
-    p = RampParams(layout="L, along the bed", bed_side=side, front_length=1000, front_flat=400)
+    p = RampParams(layout="L", bed_side=side, front_length=1000, front_flat=400)
+    LA, W = p.front_length, p.width
     d = build_design(p)
     parts = {s.code: s for s in arranged(d.solids, p)}
     a, b = parts["HP-A"].mesh()[0], parts["HP-B"].mesh()[0]
-    # A's halves sit just in front of B's front panel, over the same area
-    assert a[:, 0].max() == pytest.approx(p.front_length - 0.1, abs=1e-6)
-    assert b[:, 0].min() == pytest.approx(p.front_length + 0.1, abs=1e-6)
-    assert a[:, 1].min() == pytest.approx(b[:, 1].min()) and a[:, 2].min() == pytest.approx(b[:, 2].min())
-    # A stands beside B, away from the bed
-    va = np.vstack([s.mesh()[0] for s in parts.values() if s.block == "A" and s.material == "wood"])
-    assert va[:, 0].max() == pytest.approx(p.front_length, abs=1e-6)
-    if side == "left":
-        assert va[:, 1].max() == pytest.approx(p.width, abs=1e-6) and va[:, 1].min() < 0
+    # A's halves sit just outside B's side panel, over the same area
+    if side == "right":
+        assert a[:, 1].max() == pytest.approx(-0.1, abs=1e-6) and b[:, 1].min() == pytest.approx(0.1, abs=1e-6)
     else:
-        assert va[:, 1].min() == pytest.approx(0, abs=1e-6) and va[:, 1].max() > p.width
-    # the touching side panel has no rail over the landing
-    touch = _solid(d, f"A1-{'R' if side == 'left' else 'L'}")
-    other = _solid(d, f"A1-{'L' if side == 'left' else 'R'}")
-    assert _zmax(touch) == pytest.approx(p.lower_height + p.side_lip)
-    tv = touch.mesh()[0]
-    assert tv[tv[:, 0] > p.front_length - p.front_flat + 1][:, 2].max() == pytest.approx(p.lower_height)
-    assert other.mesh()[0][:, 2].max() == pytest.approx(p.lower_height + p.side_lip)
+        assert a[:, 1].min() == pytest.approx(W + 0.1, abs=1e-6) and b[:, 1].max() == pytest.approx(W - 0.1, abs=1e-6)
+    assert a[:, 0].min() == pytest.approx(b[:, 0].min()) and a[:, 2].min() == pytest.approx(b[:, 2].min())
+    # A stands beside B, flush with B's front, running across (parallel to the bed edge)
+    va = np.vstack([s.mesh()[0] for s in parts.values() if s.block == "A" and s.material == "wood"])
+    assert va[:, 0].min() == pytest.approx(LA, abs=1e-6) and va[:, 0].max() == pytest.approx(LA + W, abs=1e-6)
+    if side == "right":
+        assert va[:, 1].max() == pytest.approx(0, abs=1e-6) and va[:, 1].min() == pytest.approx(-LA, abs=1e-6)
+    else:
+        assert va[:, 1].min() == pytest.approx(W, abs=1e-6) and va[:, 1].max() == pytest.approx(W + LA, abs=1e-6)
+    # C's side next to A has no rail over the first W of the slope; the other side keeps it
+    hand = "R" if side == "right" else "L"
+    touch, other = _solid(d, f"C1-{hand}"), _solid(d, f"C1-{'L' if hand == 'R' else 'R'}")
+    tv, ov = touch.mesh()[0], other.mesh()[0]
+    assert tv[:, 2].max() == pytest.approx(ov[:, 2].max())
+    # its outline steps down at x = W to the slope surface and runs along it to the toe (no rail)
+    LB = p.rear_length
+    outline = [(q[0] if hand == "L" else LB - q[0], q[1]) for q in _flat(d, f"C1-{hand}").outline]  # R is mirrored
+    step = sorted(z for x, z in outline if abs(x - W) < 1e-6)
+    assert len(step) == 2 and step[1] - step[0] > p.side_lip
+    assert not any(1e-6 < x < W - 1e-6 for x, _ in outline)
+    assert len(_flat(d, f"C1-{'L' if hand == 'R' else 'R'}").outline) == 5
+    # B's touching side has the recesses and no opening
+    bside = next(pn for pn in d.panels if pn.flat.code == f"B1-{hand}")
+    assert any(pk.note == "recess" for pk in bside.flat.pockets) and not bside.flat.cutouts
 
 
 def test_l_arrangement_needs_a_landing_as_wide_as_the_ramp():
     with pytest.raises(DesignError):
-        build_design(RampParams(layout="L, along the bed"))
+        build_design(RampParams(layout="L"))
 
 
 def test_size_calculator():
     from ramp.layout import suggest
-    p = RampParams(bed_height=610, bed_length=2000, layout="straight, along the bed")
+    p = RampParams(bed_height=610, bed_length=2000, layout="straight, alongside")
     r = suggest(p, "medium (10-25 kg)")
     q = RampParams(**{**p.model_dump(), **r["params"]})
     d = build_design(q)
@@ -220,7 +231,7 @@ def test_size_calculator():
     assert max(r["slopes"]) <= 22.5
     assert r["overall_length"] == q.front_length + q.rear_length
     assert any("does not fit" in n for n in r["notes"])          # 2.1 m along a 2 m bed
-    r_l = suggest(p.model_copy(update={"layout": "L, along the bed"}), "medium (10-25 kg)")
+    r_l = suggest(p.model_copy(update={"layout": "L"}), "medium (10-25 kg)")
     assert r_l["params"]["front_flat"] >= r_l["params"]["width"]
     assert r_l["along_bed"] < r["along_bed"] and not r_l["errors"]
     small = suggest(p, "small (under 10 kg)", max_slope=30)
@@ -229,4 +240,6 @@ def test_size_calculator():
 
 def test_bed_settings_do_not_change_the_config_id():
     assert RampParams().config_id() == RampParams(bed_width=900, bed_frame_color="#000000").config_id()
-    assert RampParams().config_id() != RampParams(layout="straight, along the bed").config_id()
+    assert RampParams().config_id() != RampParams(layout="straight, alongside").config_id()
+    assert RampParams().config_id() == RampParams(bed_edge="foot").config_id()
+    assert RampParams(layout="L, along the bed").layout == "L"

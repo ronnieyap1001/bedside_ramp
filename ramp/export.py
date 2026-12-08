@@ -12,7 +12,7 @@ from .cnc import Nesting, export_cnc
 from .drawings import export_drawings
 from .geometry import Design, build_design
 from .model3d import Part3D, build_parts, export_3d
-from .layout import arranged, bed_parts
+from .layout import arranged, arrangement_text, bed_parts
 from .mesh import write_glb
 from .params import RampParams, material_name
 
@@ -84,7 +84,7 @@ def _package_readme(design: Design, nesting: Nesting) -> str:
         "Weights A / B / C: " + " / ".join(f"{b.weight_kg:.1f}" for b in design.blocks) + " kg",
         "",
         "3d/        .3dm (native Rhino), STEP (any CAD), STL, GLB; ramp_with_bed.glb = arranged beside a sample bed",
-        f"Arrangement: {p.layout}" + ("" if p.layout == "straight, end-on" else f", bed on the ramp's {p.bed_side}"),
+        "Arrangement: " + arrangement_text(p),
         "cnc/       1:1 DXF per part (machining face up, grain along x) + nesting sheets. Layers:",
         "             CUT_OUTSIDE            profile, cutter outside",
         "             CUT_INSIDE             cabinet openings and hand-hold slots, cutter inside",

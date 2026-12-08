@@ -38,7 +38,7 @@ from .geom2d import bbox, bulge_points  # noqa: E402
 from .geometry import Design, FlatPart  # noqa: E402
 from .params import NOSE, PLATE, material_name  # noqa: E402
 from .hlr import project, view_basis  # noqa: E402
-from .layout import HEADBOARD, arranged, bed_parts, block_transforms, footprint  # noqa: E402
+from .layout import HEADBOARD, arranged, arrangement_text, bed_parts, block_transforms, footprint  # noqa: E402
 from .solids import SolidPart as Part3D  # noqa: E402
 
 A3 = (420.0, 297.0)
@@ -475,11 +475,11 @@ def parts_list_sheet(design: Design, bom: Bom, n: int, total: int) -> Sheet:
         "    (A's halves 2 mm higher so A rests on its pads)." if p.hook_plates else "",
         "8. Stick 4 foot pads under each block (A, B and C)." if p.foot_pads else "8. (no foot pads)",
         "SET-UP",
-        ("9. Place B against the bed. Lower A onto B so the plates" if not p.layout.startswith("L") else
-         f"9. Place B and C along the bed. Stand A at right angles, its {'right' if p.bed_side == 'left' else 'left'}"),
-        ("    engage. Lower C onto B's lid over the stopper cleat." if not p.layout.startswith("L") else
-         "    side against B's front; lower it so the plates engage."),
-        "    Lower C onto B's lid over the stopper cleat." if p.layout.startswith("L") else "",
+        ("9. Place B against the bed. Lower A onto B so the plates" if p.layout != "L" else
+         f"9. Stand B end-on to the bed. Stand A beside B, its back against"),
+        ("    engage. Lower C onto B's lid over the stopper cleat." if p.layout != "L" else
+         f"    B's {p.bed_side} side, flush with B's front; lower it so the plates engage."),
+        "    Lower C onto B's lid over the stopper cleat." if p.layout == "L" else "",
     ]
     for i, t_ in enumerate([s_ for s_ in steps if s_]):
         bold = t_.isupper() or t_.startswith("ASSEMBLY")
@@ -536,18 +536,24 @@ def layout_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> She
     _place(sh, vis, s_, ox, oy, "VISIBLE")
     P = lambda x, y: (ox + x * s_, oy + y * s_)  # noqa: E731
     sh.text("PLAN (from above)", (30, 70 - 4), h=2.8)
-    if p.layout == "straight, end-on":
-        sh.vdim(P(fp.x0, by0), P(fp.x0, fp.y0), ox + fp.x0 * s_ - 10)
-        sh.vdim(P(fp.x0, fp.y0), P(fp.x0, fp.y1), ox + fp.x0 * s_ - 10)
-        sh.hdim(P(fp.x0, fp.y0), P(fp.x1, fp.y0), oy + by0 * s_ - 8)
-    else:
+    side_edge = p.bed_edge == "side"
+    if p.layout == "straight, alongside":
         y_dim = oy + (min(by0, fp.y0) * s_) - 8
-        sh.hdim(P(bx0, fp.y0), P(fp.x0, fp.y0), y_dim)
+        if side_edge:
+            sh.hdim(P(bx0, fp.y0), P(fp.x0, fp.y0), y_dim)
         sh.hdim(P(fp.x0, fp.y0), P(fp.x1, fp.y0), y_dim)
-        if fp.head_space > 0:
+        if side_edge and fp.head_space > 0:
             sh.hdim(P(fp.x1, fp.y0), P(bx1, fp.y0), y_dim)
         sh.vdim(P(fp.x0, fp.y0), P(fp.x0, fp.y1), ox + fp.x0 * s_ - 10)
-        sh.hdim(P(bx0, by1), P(bx1, by1), oy + by1 * s_ + 8)
+    else:
+        x_dim = ox + min(fp.x0, bx0) * s_ - 10
+        if side_edge:                  # gap between the bed's foot and the ramp
+            if fp.head_sign > 0:
+                sh.vdim(P(fp.x0, by0), P(fp.x0, fp.y0), x_dim)
+            else:
+                sh.vdim(P(fp.x0, fp.y1), P(fp.x0, by1), x_dim)
+        sh.vdim(P(fp.x0, fp.y0), P(fp.x0, fp.y1), x_dim)
+        sh.hdim(P(fp.x0, fp.y0), P(fp.x1, fp.y0), oy + min(by0, fp.y0) * s_ - 8)
     tf = block_transforms(p)
     for b in design.blocks:
         R, t = tf[b.code]
@@ -558,7 +564,11 @@ def layout_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> She
         sh.text(b.code, at, h=2.8, align=TextEntityAlignment.MIDDLE_CENTER, layer="BALLOON")
     sh.text("BED", P((bx0 + bx1) / 2, (by0 + by1) / 2), h=3.2, align=TextEntityAlignment.MIDDLE_CENTER)
 
-    vd = (1.0, 1.25, -0.85) if p.bed_side == "left" or p.layout == "straight, end-on" else (1.0, -1.25, -0.85)
+    if p.layout == "straight, alongside":         # look from the room side, towards the bed
+        vy = 1.25 if p.bed_side == "left" else -1.25
+    else:                                          # look from the foot end of the bed towards its head
+        vy = 1.25 * fp.head_sign if fp.bed_axis == "y" else (1.25 if p.bed_side == "left" or p.layout != "L" else -1.25)
+    vd = (1.0, vy, -0.85)
     vis, _ = project(room, vd, hidden=False)
     sc, dx, dy = _fit(vis, (262, 120, 404, 270))
     _place(sh, vis, sc, dx, dy, "VISIBLE")
@@ -566,18 +576,20 @@ def layout_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> She
 
     diff = d.finished_height - p.bed_height
     notes = [
-        f"Arrangement: {p.layout}" + ("" if p.layout == "straight, end-on" else f", bed on the ramp's {p.bed_side}"),
+        "Arrangement: " + arrangement_text(p),
         f"Along the bed {fp.along_bed:g} mm, into the room {fp.into_room:g} mm.",
         f"Overall ramp length (A + B) {p.front_length + p.rear_length:g} mm.",
-        f"Low end kept {p.foot_clearance:g} mm back from the foot of the bed,",
-        "so nobody kicks it walking round the corner.",
+        (f"Low end kept {p.foot_clearance:g} mm back from the foot of the bed," if side_edge else
+         "Centred on the foot end of the bed."),
+        "so nobody kicks it walking round the corner." if side_edge else "",
         f"Top landing with pads and carpet {d.finished_height:g} mm; mattress top {p.bed_height:g} mm "
         f"({'level' if abs(diff) < 10 else f'{abs(diff):.0f} mm ' + ('above' if diff > 0 else 'below')}).",
         "The bed is a sample for checking the fit; it is not part of the order.",
     ]
-    if p.layout.startswith("L"):
-        notes.insert(2, "A stands at right angles, its side against B's front (hook plates there).")
-        notes.insert(3, "The dog turns on A's top flat onto C.")
+    if p.layout == "L":
+        notes.insert(2, f"A stands beside B, its back against B's {p.bed_side} side (hook plates there).")
+        notes.insert(3, "The dog steps across from A's landing onto C's toe (no rail there) and turns up C.")
+    notes = [t_ for t_ in notes if t_]
     for i, t_ in enumerate(notes):
         sh.text(t_, (262, 100 - i * 4.4), h=2.1)
     sh.frame(n, total, _scale_text(den))
