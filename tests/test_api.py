@@ -47,7 +47,8 @@ PNG_1PX = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAF
 
 
 def test_render_needs_api_key(monkeypatch):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    for name in ("GEMINI_API_KEY", "Google_Gemini", "GOOGLE_GEMINI"):
+        monkeypatch.delenv(name, raising=False)
     assert client.get("/api/schema").json()["ai_render"] is False
     r = client.post("/api/render", json={"params": {}, "image": PNG_1PX})
     assert r.status_code == 503 and "GEMINI_API_KEY" in r.json()["error"]
@@ -59,7 +60,8 @@ def test_render_calls_gemini(monkeypatch):
 
     from ramp import ai_render
 
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("Google_Gemini", "test-key")
     seen = {}
 
     def fake_urlopen(req, timeout):

@@ -2,7 +2,7 @@
 
 The browser sends a PNG screenshot of the viewer; Gemini repaints it as a photo, keeping the geometry.
 The API key lives only on the server, in the GEMINI_API_KEY environment variable (Vercel → Settings →
-Environment Variables). GEMINI_IMAGE_MODEL picks the model (default below). Nothing is stored.
+Environment Variables; the name Google_Gemini also works). GEMINI_IMAGE_MODEL picks the model (default below). Nothing is stored.
 """
 from __future__ import annotations
 
@@ -26,8 +26,18 @@ class RenderError(Exception):
         self.message = message
 
 
+KEY_NAMES = ("GEMINI_API_KEY", "Google_Gemini", "GOOGLE_GEMINI")
+
+
+def api_key() -> str | None:
+    for name in KEY_NAMES:
+        if os.environ.get(name):
+            return os.environ[name].strip()
+    return None
+
+
 def configured() -> bool:
-    return bool(os.environ.get("GEMINI_API_KEY"))
+    return bool(api_key())
 
 
 def _color_name(hex_color: str) -> str:
@@ -57,7 +67,7 @@ def build_prompt(p: RampParams, style: str = "") -> str:
 
 
 def render(image_png_b64: str, p: RampParams, style: str = "", timeout: float = 120) -> dict:
-    key = os.environ.get("GEMINI_API_KEY")
+    key = api_key()
     if not key:
         raise RenderError(503, "AI rendering is not set up yet: add a GEMINI_API_KEY environment variable in "
                                "Vercel (Project → Settings → Environment Variables) and redeploy.")

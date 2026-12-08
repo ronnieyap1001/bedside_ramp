@@ -144,7 +144,7 @@ You can set the steepest slope yourself. "Apply to the ramp" copies the sizes in
 
 Setup (once):
 1. Create an API key at Google AI Studio (aistudio.google.com → Get API key). Image generation needs billing on that Google Cloud project; each image costs a few US cents.
-2. In Vercel: project `bedside-ramp` → Settings → Environment Variables → add `GEMINI_API_KEY` (Production and Preview), then redeploy.
+2. In Vercel: project `bedside-ramp` → Settings → Environment Variables → add `GEMINI_API_KEY` or `Google_Gemini` (Production and Preview), then redeploy.
 3. Optional: `GEMINI_IMAGE_MODEL` picks another Gemini image model (default `gemini-2.5-flash-image`).
 
 The key stays on the server (`ramp/ai_render.py` calls Gemini; the browser never sees it). Without a key the button explains what is missing. Nothing is stored.
