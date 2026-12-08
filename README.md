@@ -7,7 +7,8 @@ A dog ramp made of **3 light wooden cabinet blocks**: a front wedge, a rear box,
 ## How to use it (no installing anything)
 
 1. **Open https://bedside-ramp.vercel.app** in any browser (Mac, Windows, iPad).
-2. **Change the numbers** on the left: bed height, block lengths, the flat tops (0 = triangle), width, wood and the three board thicknesses, carpet, hand-holds, cabinet openings…
+2. **Size it with the calculator.** Under *Arrangement* choose how the ramp stands next to the bed (end-on, along the bed, or an L) and which side the bed is on; under *Bed (preview)* enter the mattress height and bed size. In the **Size calculator** card pick the dog's size and press *Suggest sizes*: it gives the block heights, lengths, both top flats, the overall length and whether it fits along the bed. *Apply to the ramp* fills them in.
+   Then fine-tune the numbers on the left: block lengths, flat tops (0 = triangle), width, wood and the three board thicknesses, carpet, hand-holds, cabinet openings, screws…
    The 3D model, the key figures (both slopes, walkway width, box interior, weight of each block, stock panels needed) and the parts list update by themselves.
    - A **yellow note** is advice (for example "walkway is narrow").
    - A **red note** means the design can't be made (for example "too steep"); the Export button is greyed out until you fix it.
@@ -17,10 +18,10 @@ A dog ramp made of **3 light wooden cabinet blocks**: a front wedge, a rear box,
 
 | Folder | What it is | Who it's for |
 |---|---|---|
-| `drawings/drawing_set_A3.pdf` | Full drawing set: overall views with dimensions, isometric and exploded views, parts list with assembly steps and joint details, every part with its dimensions (2 per page), panel layout | You and the supplier: check it, print it |
+| `drawings/drawing_set_A3.pdf` | Full drawing set: overall views with dimensions, isometric and exploded views, parts list with assembly steps, fastener schedule and joint details, room layout beside the bed, every part with its dimensions (2 per page), panel layout | You and the supplier: check it, print it |
 | `cnc/` | Cutting files (DXF), one per part plus the parts laid out on stock panels (grain kept along the length) | **The CNC supplier** |
 | `bom/bom.xlsx` | Bill of materials: every panel by block (with its thickness), carpet pieces and m² to order, hook plates, pads, screws, staples, glue, finish, weights | You (ordering) and the supplier (quoting) |
-| `3d/` | 3D model: `.3dm` (opens directly in **Rhino**), `.step` (any CAD program), `.stl`, `.glb` | Rhino review, renders |
+| `3d/` | 3D model: `.3dm` (opens directly in **Rhino**), `.step` (any CAD program), `.stl`, `.glb`, plus `ramp_with_bed.glb` (arranged beside the sample bed) | Rhino review, renders |
 | `params.json` | The exact settings, so the same ramp can be made again later | Keep with the order |
 
 **To send to your supplier:** the `cnc/` folder, `drawing_set_A3.pdf` and `bom.xlsx`.
@@ -101,7 +102,7 @@ Weights include the carpet (about 0.5 kg per wedge), pads and hook plates. Each 
 
 - **Top flat = 0 makes a block a triangle** (front wedge and/or top wedge).
 - **Three board thicknesses:** side panels (they carry the load and hold the housings), walking boards (slope boards and landings) and everything else (lid, bottoms, fronts, backs, cleat). Each part's thickness is on its cut file, in the BOM and in the parts list, and the nesting uses one stack of stock panels per thickness.
-- **Joinery:** glued housings (dados, about a third of the side panel thickness, 5 mm in 15 mm sides); no visible screws. The slope boards get two saw bevels (toe level with the floor, top plumb), so the surfaces meet the floor and the landing without steps or gaps.
+- **Joinery:** glued housings (dados, about a third of the side panel thickness, 5 mm in 15 mm sides), and by default **countersunk screws** through the side panels into the edge of every cross panel (3 or 3.5 mm by 30 mm, at most 150 mm apart, at least 2 per joint). The CNC drills the clearance holes; you countersink them on the outside. Switch the screws off for glue only. The slope boards get two saw bevels (toe level with the floor, top plumb), so the surfaces meet the floor and the landing without steps or gaps.
 - **Anti-slip carpet:** one piece of ribbed needle-punch carpet per wedge, over the slope and the landing, between the side rails. Cut it 20 mm oversize, glue it down, staple the ends and trim flush. Ribs run across the slope. Set the walking surface to "none" for bare wood.
 - **Feet and locking:** all three blocks stand on the same 3 mm anti-slip pads. C stands on B's lid; a small **stopper cleat** glued and screwed on the lid sits in a slot in C's underside (between C's bottom and its back panel, 1 mm clear all round), so C can't slide forwards, backwards or sideways; lift C straight up to take it off. A hooks onto B with 2 pairs of recessed hook plates (lower A to lock, lift to release).
 - **Hand-holds:** a 110 × 32 slot (adjustable) near the top of every end panel (A back, B front and back, C back), and near the toe of each wedge in the side panel without a cabinet opening (on the side with the opening, the opening is the grip). They can be switched off.
@@ -109,11 +110,38 @@ Weights include the carpet (about 0.5 kg per wedge), pads and hook plates. Each 
 
 "Right" and "left" are as seen standing at the floor end facing the bed.
 
+### Fasteners
+
+Every fastener is in the 3D model, the BOM (one line per block and size) and the **fastener schedule** (web page, drawing sheet 3 and the BOM): side-panel screws into each cross panel, 4 screws per hook-plate half, 3 screws holding the stopper cleat, 12 foot pads, and the carpet staples. The default ramp uses about 120 screws.
+
+### Arrangement next to the bed
+
+| Arrangement | How it stands | Footprint (default sizes) |
+|---|---|---|
+| **Straight, end-on** | C's high end meets the side of the bed; the dog walks straight on | 400 along the bed, 1500 into the room |
+| **Straight, along the bed** | The ramp runs beside the bed, climbing towards the head; the dog steps sideways onto the bed | 1500 along the bed, 400 into the room |
+| **L, along the bed** | B and C run beside the bed; A stands at right angles, one side panel against B's front, and sticks out into the room. The dog climbs A, turns on A's top flat and climbs C | W + rear length along the bed, A's length into the room |
+
+In the L, A's top flat must be at least as long as the ramp is wide, the side panel that touches B has no rail over the landing and carries the hook-plate recesses, and it gets no cabinet opening. *Bed on the ramp's left/right* is seen standing at the low end facing up the ramp. *Gap to the foot of the bed* keeps the low end back from the foot (300 mm default) so nobody kicks it walking round the bed corner.
+
+The sample bed (base, mattress, duvet, pillows, headboard; size and colours adjustable) is for checking the fit only: it does not change the configuration ID or the parts. The web page warns if the top landing is more than 30 mm off the mattress top, or if the ramp is longer than the bed side.
+
+### Size calculator
+
+For the chosen dog size (small / medium / large: slope 20° / 22° / 24°, width 350 / 400 / 500, top landing 300 / 400 / 500 mm) it:
+- sets the top landing so that, with pads and carpet, it is level with the mattress;
+- splits the height equally between the lower blocks and C;
+- works out each block's length from the slope plus its flat (top flat for standing before stepping onto the bed; the front flat is the mid landing, or the turning square in the L);
+- gives the overall length (A + B), the length along the bed and how far it sticks into the room, and checks it against the bed length minus the foot gap. When it does not fit it suggests the L, or the slope that would fit.
+
+You can set the steepest slope yourself. "Apply to the ramp" copies the sizes into the form.
+
 ### Rules and warnings built in
 - **Errors** block export:
   - slope over 38°;
   - top flat between 0 and 3 board thicknesses;
   - upper or lower block under 150 mm;
+  - L arrangement with a front top flat shorter than the ramp width;
   - a part longer than the stock panel.
 - **Warnings** still allow export:
   - slope over 30°;
@@ -128,6 +156,7 @@ Weights include the carpet (about 0.5 kg per wedge), pads and hook plates. Each 
 |---|---|
 | `CUT_OUTSIDE` | Through cut, cutter outside the line (part profile) |
 | `CUT_INSIDE` | Through cut, cutter inside the line (cabinet openings and hand-hold slots; true arcs) |
+| `DRILL_3.5MM`, `DRILL_4MM` | Through clearance holes for the housing screws (side panels); countersink on the outer face |
 | `POCKET_5MM`, `POCKET_2.5MM` | Pockets from the face shown: housings, hook-plate recesses |
 | `BEVEL_NOCUT` | Where a saw bevel meets the face shown (secondary saw operation) |
 | `GRAIN_NOCUT` | Grain direction (keep along the stock length) |
@@ -140,7 +169,8 @@ Part DXFs are drawn **machining face up**, origin at the part's lower-left corne
 ```
 ramp/params.py     all parameters (ranges, defaults, UI groups) + derived values + design checks
 ramp/geom2d.py     2D helpers: polygons, half-planes, offsets, bulge arcs, loops
-ramp/geometry.py   the product: blocks A/B/C, every panel as solid + flat CNC part (single source of truth)
+ramp/geometry.py   the product: blocks A/B/C, every panel as solid + flat CNC part (single source of truth), fasteners
+ramp/layout.py     arrangement next to the bed (block placement, L), sample bed, size calculator
 ramp/solids.py     prism engine: Frame (XZ / XY / YZ), layered panels with pockets on either face
 ramp/mesh.py       triangle meshes, STL + GLB writers, web viewer meshes
 ramp/step_writer.py exact STEP AP214 (planes + cylinders), coloured, named per part
@@ -151,7 +181,7 @@ ramp/cnc.py        per-part DXF, sheet nesting (MaxRects)
 ramp/bom.py        BOM lines, summary, CSV + XLSX
 ramp/drawings.py   A3 drawing sheets (hidden-line projection, dimensions, title block) → DXF + PDF
 ramp/export.py     runs everything, writes the folder + ZIP
-app/main.py        FastAPI: /api/schema, /api/preview, /api/export
+app/main.py        FastAPI: /api/schema, /api/preview, /api/suggest, /api/export
 public/            configurator web page (Three.js viewer)
 ```
 

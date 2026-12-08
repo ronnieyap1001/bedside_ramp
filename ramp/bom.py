@@ -183,6 +183,18 @@ def write_xlsx(bom: Bom, path: Path, design: Design) -> None:
         s.cell(row=i, column=1, value=k).font = Font(bold=True)
         s.cell(row=i, column=2, value=v).alignment = Alignment(wrap_text=True)
 
+    fs = wb.create_sheet("Fasteners")
+    widths = (8, 48, 34, 12, 8, 56)
+    for i, (title, w) in enumerate(zip(("Block", "Joint", "Fastener", "Size (mm)", "Qty", "Notes"), widths), 1):
+        c = fs.cell(row=1, column=i, value=title)
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = head_fill
+        fs.column_dimensions[get_column_letter(i)].width = w
+    for r, f in enumerate(design.fasteners, 2):
+        for i, v in enumerate((f.block, f.joint, f.fastener, f.size, f.qty, f.notes), 1):
+            fs.cell(row=r, column=i, value=v).border = border
+    fs.freeze_panes = "A2"
+
     prm = wb.create_sheet("Parameters")
     prm.column_dimensions["A"].width = 24
     prm.column_dimensions["B"].width = 24

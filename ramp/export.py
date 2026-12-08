@@ -12,6 +12,8 @@ from .cnc import Nesting, export_cnc
 from .drawings import export_drawings
 from .geometry import Design, build_design
 from .model3d import Part3D, build_parts, export_3d
+from .layout import arranged, bed_parts
+from .mesh import write_glb
 from .params import RampParams, material_name
 
 
@@ -43,6 +45,9 @@ def export_all(params: RampParams, out_root, drawings: bool = True) -> ExportRes
 
     files: list[Path] = []
     files += [Path(f) for f in export_3d(parts, folder / "3d").values()]
+    room = arranged(parts, params) + (bed_parts(params) if params.show_bed else [])
+    write_glb(room, folder / "3d" / "ramp_with_bed.glb")
+    files.append(folder / "3d" / "ramp_with_bed.glb")
     cnc_files, nesting = export_cnc(design, folder / "cnc")
     files += cnc_files
     (folder / "bom").mkdir()
@@ -78,12 +83,14 @@ def _package_readme(design: Design, nesting: Nesting) -> str:
         f"Stock panels {p.sheet_length:g} × {p.sheet_width:g}: {nesting.describe()}, grain along the length",
         "Weights A / B / C: " + " / ".join(f"{b.weight_kg:.1f}" for b in design.blocks) + " kg",
         "",
-        "3d/        .3dm (native Rhino), STEP (any CAD), STL, GLB",
+        "3d/        .3dm (native Rhino), STEP (any CAD), STL, GLB; ramp_with_bed.glb = arranged beside a sample bed",
+        f"Arrangement: {p.layout}" + ("" if p.layout == "straight, end-on" else f", bed on the ramp's {p.bed_side}"),
         "cnc/       1:1 DXF per part (machining face up, grain along x) + nesting sheets. Layers:",
         "             CUT_OUTSIDE            profile, cutter outside",
         "             CUT_INSIDE             cabinet openings and hand-hold slots, cutter inside",
         f"             POCKET_{d.dado:g}MM             housings, {d.dado:g} mm deep",
         f"             POCKET_{2.5:g}MM            hook-plate recesses",
+        "             DRILL_<d>MM            through clearance holes for the housing screws; countersink outside",
         "             BEVEL_NOCUT            saw bevel line (secondary saw operation)",
         "             GRAIN_NOCUT            grain direction",
         "             *_NOCUT                reference only",

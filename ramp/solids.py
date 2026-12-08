@@ -33,6 +33,8 @@ COLORS = {
     "dowel": (0.91, 0.80, 0.60),
     "pad": (0.10, 0.10, 0.10),
     "carpet": (0.24, 0.25, 0.28),
+    "screw": (0.78, 0.79, 0.80),
+    "bed": (0.70, 0.70, 0.70),
     # legacy materials (first ramp)
     "ply": (0.85, 0.66, 0.42),
     "cleat": (0.93, 0.84, 0.66),
@@ -117,6 +119,7 @@ class SolidPart:
     prisms: list[Prism]
     explode: tuple[float, float, float] = (0, 0, 0)
     block: str = ""
+    color: tuple[float, float, float] | None = None     # overrides the material colour (sample bed)
     _mesh: dict = field(default_factory=dict, repr=False)
 
     @property

@@ -11,6 +11,7 @@ async function init() {
   const data = await res.json();
   schema = data.schema;
   defaults = data.defaults;
+  $("#calc-dog").innerHTML = data.dogs.map((d, i) => `<option ${i === 1 ? "selected" : ""}>${d}</option>`).join("");
   params = { ...defaults };
   try {
     const saved = JSON.parse(localStorage.getItem("ramp-params") || "null");
@@ -33,7 +34,7 @@ function buildForm() {
   for (const [g, fields] of Object.entries(groups)) {
     const det = document.createElement("details");
     det.className = "group";
-    det.open = first || g === "Blocks";
+    det.open = first || g === "Blocks" || g === "Arrangement";
     first = false;
     det.innerHTML = `<summary>${g}</summary>`;
     for (const [key, prop] of fields) det.appendChild(fieldFor(key, prop));
@@ -58,6 +59,9 @@ function fieldFor(key, prop) {
       .map((o) => `<option ${o === value ? "selected" : ""}>${o}</option>`).join("")}</select>`;
     const numeric = prop.enum.every((o) => typeof o === "number");
     wrap.querySelector("select").addEventListener("change", (e) => set(key, numeric ? +e.target.value : e.target.value));
+  } else if (prop.widget === "color") {
+    wrap.innerHTML = `<label for="${id}">${label}</label><input id="${id}" type="color" value="${escapeAttr(value)}">`;
+    wrap.querySelector("input").addEventListener("input", (e) => set(key, e.target.value));
   } else if (prop.type === "string") {
     wrap.innerHTML = `<label for="${id}">${label}</label><input id="${id}" type="text" value="${escapeAttr(value)}">`;
     wrap.querySelector("input").addEventListener("change", (e) => set(key, e.target.value));
@@ -119,6 +123,7 @@ async function runPreview() {
     showMessages(data.warnings, []);
     showKpis(data.kpis);
     showBom(data.bom, data.summary);
+    showFasteners(data.fasteners);
     showMeshes(data.meshes);
   } catch (err) {
     showMessages([], [`Preview failed: ${err.message}`]);
@@ -149,6 +154,49 @@ function showBom(lines, summary) {
   $("#bom-note").textContent = `${summary["Timber"]} · panel area ${summary["Panel area (m², one face)"]} m² · ` +
     `${summary["Stock panels"]} · cost ${summary["Material cost estimate"]}`;
 }
+
+function showFasteners(list) {
+  $("#fasteners tbody").innerHTML = list.map((f) => `<tr><td>${f.block}</td><td>${f.joint}</td><td>${f.fastener}</td>
+      <td>${f.size}</td><td class="num">${f.qty}</td><td class="ops">${f.notes}</td></tr>`).join("");
+  const screws = list.filter((f) => /screw/i.test(f.fastener)).reduce((a, f) => a + f.qty, 0);
+  $("#fast-note").textContent = `${screws} screws in total`;
+}
+
+// ---------------------------------------------------------------- size calculator
+let suggestion = null;
+$("#calc-run").addEventListener("click", async () => {
+  const slope = parseFloat($("#calc-slope").value);
+  const res = await fetch("/api/suggest", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ params, dog: $("#calc-dog").value, max_slope: Number.isFinite(slope) ? slope : null }),
+  });
+  const data = await res.json();
+  if (!res.ok) { $("#calc-out").textContent = "Could not calculate: check the inputs."; return; }
+  suggestion = data.params;
+  const s = data.params;
+  const rows = [
+    ["Height to the top landing (wood)", `${s.height} mm`, `${data.finished_height} mm with pads and carpet`],
+    ["Lower blocks A and B height", `${s.lower_height} mm`, ""],
+    ["Width", `${s.width} mm`, ""],
+    ["Front wedge A length / top flat", `${s.front_length} / ${s.front_flat} mm`, `slope ${data.slopes[0]}°`],
+    ["Rear blocks B + C length / top flat", `${s.rear_length} / ${s.top_flat} mm`, `slope ${data.slopes[1]}°`],
+    ["Overall ramp length (A + B)", `${data.overall_length} mm`, ""],
+    ["Along the bed × into the room", `${data.along_bed} × ${data.into_room} mm`, ""],
+  ];
+  $("#calc-out").classList.remove("muted");
+  $("#calc-out").innerHTML = `<table class="calc-table">${rows.map((r) =>
+      `<tr><th>${r[0]}</th><td>${r[1]}</td><td class="muted">${r[2]}</td></tr>`).join("")}</table>
+    <ul>${data.notes.map((n) => `<li>${n}</li>`).join("")}${data.errors.map((e) => `<li class="err-ink">${e}</li>`).join("")}</ul>`;
+  $("#calc-apply").disabled = data.errors.length > 0;
+});
+$("#calc-apply").addEventListener("click", () => {
+  if (!suggestion) return;
+  Object.assign(params, suggestion);
+  try { localStorage.setItem("ramp-params", JSON.stringify(params)); } catch { /* ignore */ }
+  buildForm();
+  schedulePreview(0);
+  toast("Calculator sizes applied");
+});
 
 // ---------------------------------------------------------------- 3D viewer
 let renderer, scene, camera, controls, group, explodeT = 0, explodeTarget = 0;
@@ -204,12 +252,17 @@ function showMeshes(meshes) {
     geo.setAttribute("position", new THREE.Float32BufferAttribute(m.positions, 3));
     geo.setIndex(m.indices);
     geo.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({ color: m.color, roughness: m.material === "carpet" ? 0.95 : 0.7, flatShading: true });
+    const bed = m.material === "bed";
+    const mat = new THREE.MeshStandardMaterial({ color: m.color, roughness: m.material === "carpet" || bed ? 0.95 : 0.7,
+      metalness: ["screw", "steel"].includes(m.material) ? 0.6 : 0, flatShading: true });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.userData = { explode: new THREE.Vector3(...m.explode), code: m.code };
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25),
-      new THREE.LineBasicMaterial({ color: 0x3a3530, transparent: true, opacity: 0.45 }));
-    mesh.add(edges);
+    if (!["screw", "bed"].includes(m.material)) {
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25),
+        new THREE.LineBasicMaterial({ color: 0x3a3530, transparent: true, opacity: 0.45 }));
+      mesh.add(edges);
+    }
+    mesh.userData.bed = bed;
     group.add(mesh);
   }
   applyExplode();
@@ -220,15 +273,18 @@ function applyExplode() {
   for (const m of group.children) m.position.copy(m.userData.explode).multiplyScalar(explodeT);
 }
 
-function bounds() {
-  const box = new THREE.Box3().setFromObject(group);
+function bounds(withBed = false) {
+  const box = new THREE.Box3();
+  for (const m of group.children) if (withBed || !m.userData.bed) box.expandByObject(m);
   return box.isEmpty() ? new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1500, 200, 600)) : box;
 }
 
 function setView(kind) {
-  const box = bounds(), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length();
-  const dir = kind === "side" ? new THREE.Vector3(0, -1, 0.02) : new THREE.Vector3(-0.9, -1.3, 0.8);
-  camera.position.copy(c).add(dir.normalize().multiplyScalar(size * 1.35));
+  const box = bounds(kind === "plan"), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length();
+  const dir = kind === "side" ? new THREE.Vector3(0, -1, 0.02)
+    : kind === "plan" ? new THREE.Vector3(0.001, -0.02, 1) : new THREE.Vector3(-0.9, -1.3, 0.8);
+  const k = kind === "plan" ? 1.5 : (params.show_bed ? 1.9 : 1.35);
+  camera.position.copy(c).add(dir.normalize().multiplyScalar(size * k));
   controls.target.copy(c);
   controls.update();
 }
@@ -243,6 +299,7 @@ $("#explode").addEventListener("click", (e) => {
 $("#fit").addEventListener("click", fit);
 $("#view-side").addEventListener("click", () => setView("side"));
 $("#view-iso").addEventListener("click", () => setView("iso"));
+$("#view-plan").addEventListener("click", () => setView("plan"));
 
 $("#reset").addEventListener("click", () => {
   params = { ...defaults };

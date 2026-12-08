@@ -29,3 +29,15 @@ def test_preview_rejects_bad_design():
 def test_preview_rejects_out_of_range_thickness():
     assert client.post("/api/preview", json={"side_thickness": 5}).status_code == 422
     assert client.post("/api/preview", json={"deck_thickness": 40}).status_code == 422
+
+
+def test_suggest_endpoint_and_bed_in_preview():
+    r = client.post("/api/suggest", json={"params": {"bed_height": 550, "layout": "L, along the bed",
+                                                     "front_length": 1000, "front_flat": 400}, "dog": "small (under 10 kg)"})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["params"]["front_flat"] >= data["params"]["width"] and data["notes"]
+    prev = client.post("/api/preview", json={"show_bed": True}).json()
+    assert any(m["material"] == "bed" for m in prev["meshes"])
+    assert any(m["material"] == "screw" for m in prev["meshes"])
+    assert prev["fasteners"]

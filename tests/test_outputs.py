@@ -12,6 +12,7 @@ from ramp.params import RampParams
 from ramp.rhino import write_3dm
 
 VARIANTS = [{}, dict(front_flat=0, top_flat=0, opening_side="both", side_lip=0),
+            dict(layout="L, along the bed", front_length=1000, front_flat=400, bed_side="right"),
             dict(tread="none", side_thickness=26, deck_thickness=26, panel_thickness=26, hook_plates=False, foot_pads=False),
             dict(height=1000, lower_height=500, width=800, front_length=1500, rear_length=1500, side_thickness=12,
                  deck_thickness=9, panel_thickness=6)]
@@ -22,8 +23,9 @@ HAS_OCC = importlib.util.find_spec("build123d") is not None
 def test_meshes_are_closed_and_match_volume(kw):
     _, parts, _, _ = prepare(RampParams(**kw))
     for pt in parts:
-        # tiny cylinders (pins, pads) lose ~2.5% area to the 0.1 mm facet tolerance; panels must match to 0.2%
-        rel = 3e-2 if pt.material in ("dowel", "pad") else 2e-3
+        # tiny cylinders lose area to the 0.1 mm facet tolerance (pads ~2.5%, Ø3 screws up to ~15%);
+        # panels must match to 0.2%
+        rel = 0.2 if pt.material == "screw" else (3e-2 if pt.material in ("dowel", "pad") else 2e-3)
         assert mesh_volume(*pt.mesh()) == pytest.approx(pt.volume, rel=rel), pt.code
 
 
@@ -39,6 +41,7 @@ def test_step_is_valid_and_parts_do_not_overlap(kw, tmp_path):
     write_step(parts, path)
     solids = import_step(path).solids()
     owners = [pt.code for pt in parts for _ in pt.prisms]
+    mats = [pt.material for pt in parts for _ in pt.prisms]
     expected = [pr.volume for pt in parts for pr in pt.prisms]
     assert len(solids) == len(expected)
     for s, v in zip(solids, expected):
@@ -47,8 +50,8 @@ def test_step_is_valid_and_parts_do_not_overlap(kw, tmp_path):
     boxes = [s.bounding_box() for s in solids]
     for i in range(len(solids)):
         for j in range(i + 1, len(solids)):
-            if owners[i] == owners[j]:
-                continue
+            if owners[i] == owners[j] or "screw" in (mats[i], mats[j]):
+                continue                     # screws cut their own way into the wood: they overlap on purpose
             a, b = boxes[i], boxes[j]
             if (a.min.X > b.max.X - 1e-3 or b.min.X > a.max.X - 1e-3 or a.min.Y > b.max.Y - 1e-3 or
                     b.min.Y > a.max.Y - 1e-3 or a.min.Z > b.max.Z - 1e-3 or b.min.Z > a.max.Z - 1e-3):
@@ -81,6 +84,8 @@ def test_bom_counts():
     assert "H1" not in by_code                                      # no pins any more
     assert by_code["H2"].qty == 2                                   # hook plate pairs
     assert by_code["H4"].qty == 12                                  # pads under all 3 blocks
+    screws = sum(ln.qty for ln in bom.lines if ln.part_no.startswith("S"))
+    assert screws == sum(f.qty for f in design.fasteners if "screw" in f.fastener.lower()) > 100
     assert by_code["T3"].unit == "m²" and by_code["T3"].qty > 0.5   # carpet to order
     assert "Weight A / B / C (kg)" in bom.summary
 
@@ -112,7 +117,7 @@ def test_full_export(kw, tmp_path):
     res = export_all(RampParams(**kw), tmp_path)
     names = zipfile.ZipFile(res.zip_path).namelist()
     for required in ["3d/ramp_assembly.step", "3d/ramp_assembly.3dm", "3d/ramp_assembly.glb", "3d/ramp_assembly.stl",
-                     "bom/bom.xlsx", "bom/bom.csv", "drawings/drawing_set_A3.pdf", "drawings/assembly_A3.dxf",
+                     "bom/bom.xlsx", "bom/bom.csv", "drawings/drawing_set_A3.pdf", "3d/ramp_with_bed.glb", "drawings/assembly_A3.dxf",
                      "cnc/A2_slope_board_a.dxf", "cnc/B2_lid_b.dxf", "cnc/nesting_sheet_01.dxf", "params.json"]:
         assert required in names, required
     assert res.zip_path.stat().st_size < 4_000_000            # Vercel responses are limited to 4.5 MB

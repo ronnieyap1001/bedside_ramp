@@ -38,6 +38,7 @@ from .geom2d import bbox, bulge_points  # noqa: E402
 from .geometry import Design, FlatPart  # noqa: E402
 from .params import NOSE, PLATE, material_name  # noqa: E402
 from .hlr import project, view_basis  # noqa: E402
+from .layout import HEADBOARD, arranged, bed_parts, block_transforms, footprint  # noqa: E402
 from .solids import SolidPart as Part3D  # noqa: E402
 
 A3 = (420.0, 297.0)
@@ -128,7 +129,7 @@ class Sheet:
             self.line((x, y), (x + width, y), "TABLE")
             cx = x
             for (_, w), val in zip(cols, r):
-                self.text(val, (cx + 1.2, y - row_h + 1.4), h=h, layer="TABLE")
+                self.text(val, (cx + 1.2, y - row_h + max(0.4, (row_h - h) / 2)), h=h, layer="TABLE")
                 cx += w
             y -= row_h
         self.line((x, y), (x + width, y), "TABLE")
@@ -455,9 +456,9 @@ def parts_list_sheet(design: Design, bom: Bom, n: int, total: int) -> Sheet:
             size = f"{ln.length:g}" + (f" × {ln.width:g}" if ln.width else "")
         rows.append([str(ln.item), ln.part_no, ln.description[:46], f"{ln.qty:g}", size, ln.spec[:16]])
     cols = [("ITEM", 9), ("PART", 13), ("DESCRIPTION", 78), ("QTY", 10), ("SIZE (mm)", 28), ("SPEC", 24)]
-    row_h = min(4.4, 118 / (len(rows) + 1))
+    row_h = min(4.4, 122 / (len(rows) + 1))
     sh.text("PARTS LIST", (FRAME + 5, A3[1] - FRAME - 6), h=2.8)
-    sh.table(FRAME + 5, A3[1] - FRAME - 9, cols, rows, row_h=row_h, h=1.9)
+    sh.table(FRAME + 5, A3[1] - FRAME - 9, cols, rows, row_h=row_h, h=min(1.9, row_h * 0.62))
 
     steps = [
         "ASSEMBLY — each block",
@@ -474,17 +475,112 @@ def parts_list_sheet(design: Design, bom: Bom, n: int, total: int) -> Sheet:
         "    (A's halves 2 mm higher so A rests on its pads)." if p.hook_plates else "",
         "8. Stick 4 foot pads under each block (A, B and C)." if p.foot_pads else "8. (no foot pads)",
         "SET-UP",
-        "9. Place B against the bed. Lower A onto B so the plates",
-        "    engage. Lower C onto B's lid over the stopper cleat.",
+        ("9. Place B against the bed. Lower A onto B so the plates" if not p.layout.startswith("L") else
+         f"9. Place B and C along the bed. Stand A at right angles, its {'right' if p.bed_side == 'left' else 'left'}"),
+        ("    engage. Lower C onto B's lid over the stopper cleat." if not p.layout.startswith("L") else
+         "    side against B's front; lower it so the plates engage."),
+        "    Lower C onto B's lid over the stopper cleat." if p.layout.startswith("L") else "",
     ]
     for i, t_ in enumerate([s_ for s_ in steps if s_]):
         bold = t_.isupper() or t_.startswith("ASSEMBLY")
         sh.text(t_, (196, A3[1] - FRAME - 6 - i * 4.7), h=2.6 if bold else 2.2)
 
+    # fastener schedule (every screw, pad and staple, by block)
+    fs = design.fasteners
+    if fs:
+        grouped: dict[tuple, list] = {}
+        for f in fs:                                  # one row per block, fastener and size
+            g = grouped.setdefault((f.block, f.fastener, f.size), [[], 0])
+            tgt = f.joint.split("→")[-1].strip().split(" ")[0] if "→" in f.joint else f.joint
+            if tgt not in g[0]:
+                g[0].append(tgt)
+            g[1] += f.qty
+        rows = []
+        for (blk, kind, size), (tg, q) in grouped.items():
+            if "plate fixing" in kind:
+                label = "Screw, hook-plate halves"
+            elif "stopper" in kind:
+                label = "Screw, stopper cleat → lid"
+            elif "screw" in kind.lower():
+                label = "Screw, side panels → " + ", ".join(tg)
+            elif "pad" in kind.lower():
+                label = "Anti-slip foot pads"
+            else:
+                label = f"{kind}s, carpet ends"
+            rows.append([blk, label[:46], size, str(q)])
+        cols = [("BLK", 9), ("JOINT", 82), ("SIZE (mm)", 22), ("QTY", 10)]
+        y_top = A3[1] - FRAME - 6 - (len([s_ for s_ in steps if s_]) + 0.6) * 4.7
+        rh = min(3.6, (y_top - 120) / (len(rows) + 2))
+        sh.text("FASTENER SCHEDULE", (196, y_top), h=2.6)
+        sh.table(196, y_top - 2.5, cols, rows, row_h=rh, h=min(1.9, rh * 0.62))
     _detail_stopper(sh, d, 26, 78)
     _detail_plates(sh, d, 132, 70)
     _detail_carpet(sh, p, d, 216, 76)
     sh.frame(n, total, "AS SHOWN")
+    return sh
+
+
+def layout_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> Sheet:
+    """Room layout: plan of the ramp beside the sample bed with the clearances, plus a 3D view."""
+    p, d = design.params, design.derived
+    fp = footprint(p)
+    room = arranged(parts, p) + bed_parts(p)
+    bx0, by0, bx1, by1 = fp.bed
+    X0, Y0 = min(bx0, fp.x0) - 150, min(by0, fp.y0) - 150
+    X1, Y1 = max(bx1 + HEADBOARD[0], fp.x1) + 150, max(by1, fp.y1) + 150
+    den = _pick_scale(215, 190, X1 - X0, Y1 - Y0)
+    s_ = 1 / den
+    sh = Sheet("Room layout", design, den)
+    ox, oy = 30 - X0 * s_, 75 - Y0 * s_
+    vis, _ = project(room, (0, 0, -1), up=(0, 1, 0), hidden=False)
+    _place(sh, vis, s_, ox, oy, "VISIBLE")
+    P = lambda x, y: (ox + x * s_, oy + y * s_)  # noqa: E731
+    sh.text("PLAN (from above)", (30, 70 - 4), h=2.8)
+    if p.layout == "straight, end-on":
+        sh.vdim(P(fp.x0, by0), P(fp.x0, fp.y0), ox + fp.x0 * s_ - 10)
+        sh.vdim(P(fp.x0, fp.y0), P(fp.x0, fp.y1), ox + fp.x0 * s_ - 10)
+        sh.hdim(P(fp.x0, fp.y0), P(fp.x1, fp.y0), oy + by0 * s_ - 8)
+    else:
+        y_dim = oy + (min(by0, fp.y0) * s_) - 8
+        sh.hdim(P(bx0, fp.y0), P(fp.x0, fp.y0), y_dim)
+        sh.hdim(P(fp.x0, fp.y0), P(fp.x1, fp.y0), y_dim)
+        if fp.head_space > 0:
+            sh.hdim(P(fp.x1, fp.y0), P(bx1, fp.y0), y_dim)
+        sh.vdim(P(fp.x0, fp.y0), P(fp.x0, fp.y1), ox + fp.x0 * s_ - 10)
+        sh.hdim(P(bx0, by1), P(bx1, by1), oy + by1 * s_ + 8)
+    tf = block_transforms(p)
+    for b in design.blocks:
+        R, t = tf[b.code]
+        cx = b.origin[0] + b.length * {"A": 0.55, "B": 0.3, "C": 0.75}[b.code]
+        c = R @ np.array([cx, p.width * 0.5, 0.0]) + t
+        at = P(c[0], c[1])
+        sh.msp.add_circle(at, 3.4, dxfattribs={"layer": "BALLOON"})
+        sh.text(b.code, at, h=2.8, align=TextEntityAlignment.MIDDLE_CENTER, layer="BALLOON")
+    sh.text("BED", P((bx0 + bx1) / 2, (by0 + by1) / 2), h=3.2, align=TextEntityAlignment.MIDDLE_CENTER)
+
+    vd = (1.0, 1.25, -0.85) if p.bed_side == "left" or p.layout == "straight, end-on" else (1.0, -1.25, -0.85)
+    vis, _ = project(room, vd, hidden=False)
+    sc, dx, dy = _fit(vis, (262, 120, 404, 270))
+    _place(sh, vis, sc, dx, dy, "VISIBLE")
+    sh.text("WITH THE SAMPLE BED (NTS)", (262, 113), h=2.8)
+
+    diff = d.finished_height - p.bed_height
+    notes = [
+        f"Arrangement: {p.layout}" + ("" if p.layout == "straight, end-on" else f", bed on the ramp's {p.bed_side}"),
+        f"Along the bed {fp.along_bed:g} mm, into the room {fp.into_room:g} mm.",
+        f"Overall ramp length (A + B) {p.front_length + p.rear_length:g} mm.",
+        f"Low end kept {p.foot_clearance:g} mm back from the foot of the bed,",
+        "so nobody kicks it walking round the corner.",
+        f"Top landing with pads and carpet {d.finished_height:g} mm; mattress top {p.bed_height:g} mm "
+        f"({'level' if abs(diff) < 10 else f'{abs(diff):.0f} mm ' + ('above' if diff > 0 else 'below')}).",
+        "The bed is a sample for checking the fit; it is not part of the order.",
+    ]
+    if p.layout.startswith("L"):
+        notes.insert(2, "A stands at right angles, its side against B's front (hook plates there).")
+        notes.insert(3, "The dog turns on A's top flat onto C.")
+    for i, t_ in enumerate(notes):
+        sh.text(t_, (262, 100 - i * 4.4), h=2.1)
+    sh.frame(n, total, _scale_text(den))
     return sh
 
 
@@ -688,11 +784,11 @@ def export_drawings(design: Design, parts: list[Part3D], bom: Bom, nesting: Nest
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     n_parts = math.ceil(len(design.flats) / 2)
-    total = 3 + n_parts + nesting.sheets
+    total = 4 + n_parts + nesting.sheets
     asm = [assembly_sheet(design, parts, 1, total), iso_sheet(design, parts, 2, total),
-           parts_list_sheet(design, bom, 3, total)]
-    detail = part_sheets(design, 4, total)
-    nest = [nesting_sheet(design, nesting, si, 4 + n_parts + si, total) for si in range(nesting.sheets)]
+           parts_list_sheet(design, bom, 3, total), layout_sheet(design, parts, 4, total)]
+    detail = part_sheets(design, 5, total)
+    nest = [nesting_sheet(design, nesting, si, 5 + n_parts + si, total) for si in range(nesting.sheets)]
 
     files = []
     asm[0].doc.saveas(out / "assembly_A3.dxf")

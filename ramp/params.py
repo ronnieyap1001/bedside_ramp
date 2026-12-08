@@ -32,6 +32,9 @@ STOP_CLEAR = 1.0    # clearance around the stopper cleat on B's lid
 PLATE = (40.0, 60.0, 2.5)   # hook plate width (across), height, recess depth
 
 
+PREVIEW_ONLY = {"foot_clearance", "show_bed", "bed_height", "bed_length", "bed_width", "bed_frame_color", "bed_linen_color"}
+
+
 def _ui(group: str, step: float = 1, unit: str = "mm", label: str | None = None):
     extra = {"group": group, "step": step, "unit": unit}
     if label:
@@ -45,12 +48,13 @@ class RampParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # --- Overall size --------------------------------------------------
-    height: float = Field(600, ge=300, le=1000, description="Bed height: top of the upper landing (wood surface)",
-                          json_schema_extra=_ui("Overall size", 10, label="Bed height"))
+    height: float = Field(600, ge=300, le=1000, description="Top landing height (wood surface; pads and carpet add to it). "
+                          "The size calculator sets it from the mattress height",
+                          json_schema_extra=_ui("Overall size", 10, label="Top landing height"))
     lower_height: float = Field(300, ge=150, le=600,
                                 description="Height of the front wedge (A) and the rear box (B)",
                                 json_schema_extra=_ui("Overall size", 10, label="Lower block height"))
-    width: float = Field(400, ge=250, le=800, description="Overall width, outside of side panel to outside of side panel",
+    width: float = Field(400, ge=200, le=800, description="Overall width, outside of side panel to outside of side panel",
                          json_schema_extra=_ui("Overall size", 10, label="Width"))
 
     # --- Blocks ---------------------------------------------------------
@@ -105,6 +109,12 @@ class RampParams(BaseModel):
     foot_pads: bool = Field(True, description="3 mm anti-slip pads under all three blocks (C stands on B's lid)",
                             json_schema_extra=_ui("Locking & feet", unit="", label="Anti-slip foot pads"))
 
+    joint_screws: bool = Field(True, description="Screw the side panels to every cross panel as well as gluing "
+                               "(countersunk screws, CNC-drilled clearance holes)",
+                               json_schema_extra=_ui("Locking & feet", unit="", label="Screws in the housings"))
+    screw_pitch: float = Field(150, ge=60, le=300, description="Largest spacing between housing screws",
+                               json_schema_extra=_ui("Locking & feet", 10, label="Screw spacing"))
+
     # --- Hand-holds ------------------------------------------------------
     handholds: bool = Field(True, description="Hand-hold cut-outs at the front and rear of every block, for carrying",
                             json_schema_extra=_ui("Hand-holds", unit="", label="Hand-holds"))
@@ -112,6 +122,34 @@ class RampParams(BaseModel):
                                    json_schema_extra=_ui("Hand-holds", 5, label="Slot length"))
     handhold_height: float = Field(32, ge=25, le=45, description="Hand-hold slot height (fingers)",
                                    json_schema_extra=_ui("Hand-holds", 1, label="Slot height"))
+
+    # --- Arrangement (relative to the bed) ------------------------------
+    layout: Literal["straight, end-on", "straight, along the bed", "L, along the bed"] = Field(
+        "straight, end-on", description="End-on: the top landing meets the side of the bed and the dog walks straight on. "
+        "Along the bed: the ramp runs beside the bed and the dog steps sideways onto it. "
+        "L: B and C run beside the bed, A turns 90° out into the room",
+        json_schema_extra=_ui("Arrangement", unit="", label="Arrangement"))
+    bed_side: Literal["left", "right"] = Field(
+        "left", description="Which side of the ramp the bed is on (standing at the low end, facing up the ramp). "
+        "Used by the along-the-bed and L arrangements",
+        json_schema_extra=_ui("Arrangement", unit="", label="Bed is on the ramp's"))
+    foot_clearance: float = Field(300, ge=0, le=1500, description="Keep the ramp's lowest end this far back from the "
+                                  "foot of the bed, so nobody kicks it walking round the bed corner",
+                                  json_schema_extra=_ui("Arrangement", 10, label="Gap to the foot of the bed"))
+
+    # --- Bed (preview only) ------------------------------------------------
+    show_bed: bool = Field(True, description="Show a sample bed in the 3D view and the room layout drawing",
+                           json_schema_extra=_ui("Bed (preview)", unit="", label="Show bed"))
+    bed_height: float = Field(610, ge=250, le=1100, description="Top of the mattress above the floor",
+                              json_schema_extra=_ui("Bed (preview)", 10, label="Mattress top height"))
+    bed_length: float = Field(2000, ge=1200, le=2400, description="Bed length, foot to headboard",
+                              json_schema_extra=_ui("Bed (preview)", 10, label="Bed length"))
+    bed_width: float = Field(1500, ge=700, le=2200, description="Bed width",
+                             json_schema_extra=_ui("Bed (preview)", 10, label="Bed width"))
+    bed_frame_color: str = Field("#6b5442", description="Bed frame and headboard colour",
+                                 json_schema_extra={**_ui("Bed (preview)", unit="", label="Frame colour"), "widget": "color"})
+    bed_linen_color: str = Field("#c9d6e3", description="Duvet and pillow colour",
+                                 json_schema_extra={**_ui("Bed (preview)", unit="", label="Bedding colour"), "widget": "color"})
 
     # --- CNC & nesting -------------------------------------------------
     sheet_length: float = Field(2440, ge=1000, le=3200, description="Stock panel length (grain direction)",
@@ -155,9 +193,10 @@ class RampParams(BaseModel):
         return data
 
     def config_id(self) -> str:
-        """Short, stable ID for this exact configuration (used in file names)."""
+        """Short, stable ID for this exact configuration (used in file names).
+        Preview-only settings (the sample bed, where the ramp stands) do not change the ID."""
         data = {k: (round(float(v), 4) if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
-                for k, v in self.model_dump().items()}
+                for k, v in self.model_dump().items() if k not in PREVIEW_ONLY}
         payload = json.dumps(data, sort_keys=True).encode()
         return "RMP-" + hashlib.sha1(payload).hexdigest()[:8].upper()
 
@@ -266,6 +305,9 @@ def _check(p: RampParams, d: Derived) -> None:
     if d.ts < 12 and "plywood" not in p.species:
         d.warnings.append(f"{d.ts:g} mm solid side panels leave only {d.ts - d.dado:g} mm behind the housings. "
                           f"12 mm or more is safer (or use plywood).")
+    if p.layout.startswith("L") and p.front_flat < p.width:
+        d.errors.append(f"In the L arrangement the dog turns on the front wedge's top flat: make it at least as long "
+                        f"as the ramp is wide ({p.width:g} mm).")
     if p.tread == "carpet" and p.side_lip < d.carpet + 3:
         d.warnings.append(f"The side rails stand only {p.side_lip - d.carpet:g} mm above the carpet.")
     # part sizes versus the stock panel are checked in geometry.build_design (real part sizes)
