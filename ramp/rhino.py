@@ -7,7 +7,8 @@ from .geom2d import bulge_arc_mid
 from .solids import COLORS, Prism, SolidPart, arc_of
 
 LAYER_NAMES = {"wood": "Timber", "rubber": "Rubber strips", "steel": "Hardware", "dowel": "Pins",
-               "pad": "Feet", "ply": "Plywood", "carpet": "Carpet", "cleat": "Cleats"}
+               "pad": "Feet", "ply": "Plywood", "carpet": "Carpet", "cleat": "Cleats",
+               "screw": "Screws", "bed": "Sample bed"}
 
 
 def _profile_curve(loop) -> r3.Curve:

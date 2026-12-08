@@ -12,7 +12,9 @@ from .cnc import Nesting, export_cnc
 from .drawings import export_drawings
 from .geometry import Design, build_design
 from .model3d import Part3D, build_parts, export_3d
-from .params import RampParams
+from .layout import arranged, arrangement_text, bed_parts
+from .mesh import write_glb
+from .params import RampParams, material_name
 
 
 @dataclass
@@ -43,6 +45,9 @@ def export_all(params: RampParams, out_root, drawings: bool = True) -> ExportRes
 
     files: list[Path] = []
     files += [Path(f) for f in export_3d(parts, folder / "3d").values()]
+    room = arranged(parts, params) + (bed_parts(params) if params.show_bed else [])
+    write_glb(room, folder / "3d" / "ramp_with_bed.glb")
+    files.append(folder / "3d" / "ramp_with_bed.glb")
     cnc_files, nesting = export_cnc(design, folder / "cnc")
     files += cnc_files
     (folder / "bom").mkdir()
@@ -72,20 +77,20 @@ def _package_readme(design: Design, nesting: Nesting) -> str:
         "",
         "3 solid-wood cabinet blocks: A front wedge, B rear box, C top wedge (stacks on B).",
         f"Overall {d.overall_length:g} L × {p.width:g} W × {p.height:g} H mm "
-        f"(finished height incl. foot pads {d.finished_height:g})",
+        f"(finished height incl. pads and carpet {d.finished_height:g})",
         f"Slopes {d.front.angle_deg:.1f}° (front) / {d.top.angle_deg:.1f}° (top), walkway {d.inner_width:g} mm",
-        f"Timber: {p.species}, edge-glued solid panels {d.t:g} mm; {nesting.sheets} stock panel(s) "
-        f"{p.sheet_length:g} × {p.sheet_width:g}, grain along the length",
+        f"Timber: {material_name(p)}: sides {d.ts:g} mm, walking boards {d.td:g} mm, other panels {d.tp:g} mm",
+        f"Stock panels {p.sheet_length:g} × {p.sheet_width:g}: {nesting.describe()}, grain along the length",
+        "Weights A / B / C: " + " / ".join(f"{b.weight_kg:.1f}" for b in design.blocks) + " kg",
         "",
-        "3d/        .3dm (native Rhino), STEP (any CAD), STL, GLB",
+        "3d/        .3dm (native Rhino), STEP (any CAD), STL, GLB; ramp_with_bed.glb = arranged beside a sample bed",
+        "Arrangement: " + arrangement_text(p),
         "cnc/       1:1 DXF per part (machining face up, grain along x) + nesting sheets. Layers:",
         "             CUT_OUTSIDE            profile, cutter outside",
-        "             CUT_INSIDE             cabinet opening, cutter inside",
+        "             CUT_INSIDE             cabinet openings and hand-hold slots, cutter inside",
         f"             POCKET_{d.dado:g}MM             housings, {d.dado:g} mm deep",
-        f"             POCKET_{p.tread_depth:g}MM             tread grooves (open at both edges)",
         f"             POCKET_{2.5:g}MM            hook-plate recesses",
-        f"             DRILL_{d.pin_dia + 0.2:g}MM_{d.pin_hole_depth:g}DEEP   blind pin holes (box lid)",
-        f"             DRILL_{d.pin_dia + 0.5:g}MM          through pin holes (top wedge base)",
+        "             DRILL_<d>MM            through clearance holes for the housing screws; countersink outside",
         "             BEVEL_NOCUT            saw bevel line (secondary saw operation)",
         "             GRAIN_NOCUT            grain direction",
         "             *_NOCUT                reference only",

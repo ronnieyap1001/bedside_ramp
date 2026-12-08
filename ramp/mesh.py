@@ -120,8 +120,16 @@ def write_glb(parts: list[SolidPart], path) -> None:
                 entry["max"] = arr.max(axis=0).tolist()
             accessors.append(entry)
             acc.append(len(accessors) - 1)
+        mat = mat_index[pt.material]
+        if pt.color:
+            key = f"{pt.material}-{pt.color}"
+            if key not in mat_index:
+                mat_index[key] = len(materials)
+                materials.append({"name": pt.name, "pbrMetallicRoughness": {
+                    "baseColorFactor": [*pt.color, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.9}})
+            mat = mat_index[key]
         meshes.append({"name": f"{pt.code} {pt.name}", "primitives": [
-            {"attributes": {"POSITION": acc[0], "NORMAL": acc[1]}, "material": mat_index[pt.material]}]})
+            {"attributes": {"POSITION": acc[0], "NORMAL": acc[1]}, "material": mat}]})
         nodes.append({"name": f"{pt.code} {pt.name}", "mesh": len(meshes) - 1})
     while len(buf) % 4:
         buf.append(0)
@@ -146,7 +154,8 @@ def web_meshes(parts: list[SolidPart]) -> list[dict]:
             "code": pt.code,
             "name": pt.name,
             "material": pt.material,
-            "color": "#%02x%02x%02x" % tuple(int(c * 255) for c in COLORS[pt.material]),
+            "color": "#%02x%02x%02x" % tuple(int(c * 255) for c in (pt.color or COLORS[pt.material])),
+            "block": pt.block,
             "explode": list(pt.explode),
             "positions": np.round(v, 2).ravel().tolist(),
             "indices": t.ravel().tolist(),

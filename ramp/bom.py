@@ -11,6 +11,7 @@ from openpyxl.utils import get_column_letter
 
 from .cnc import Nesting
 from .geometry import Design
+from .params import material_name
 
 
 @dataclass
@@ -55,12 +56,12 @@ def build_bom(design: Design, nesting: Nesting) -> Bom:
             operations="; ".join(f.ops + [n for n in f.notes if "bevel" in n.lower()]),
             block=f"{f.block} {block_names.get(f.block, '')}".strip())
 
-    rubber_cost = None
+    carpet_cost = None
     for hw in design.hardware:
         cost = None
-        if hw.code == "T1" and p.tread == "rubber strips" and p.price_rubber_m:
-            cost = design.tread_total_m * p.price_rubber_m
-            rubber_cost = cost
+        if hw.code == "T3" and p.price_carpet_m2:
+            cost = hw.qty * p.price_carpet_m2
+            carpet_cost = cost
         add(part_no=hw.code, description=hw.description, category=hw.category, material=hw.material, spec=hw.spec,
             length=hw.length, width=None, qty=hw.qty, unit=hw.unit, total=hw.total or f"{hw.qty:g}",
             operations=hw.notes, cost=cost)
@@ -73,19 +74,23 @@ def build_bom(design: Design, nesting: Nesting) -> Bom:
     add(part_no="K2", description=f"Finish: {p.finish}", category="Consumable", material=p.finish, spec="",
         length=None, width=None, qty=oil_l, unit="L", total=f"{oil_l:g} L",
         operations=f"Sand 180 grit, break all edges R2, 2 coats (~{2 * wood_area:.1f} m² both faces)")
-    if p.tread == "rubber strips":
-        add(part_no="K3", description="Contact adhesive for rubber strips", category="Consumable", material="Contact adhesive",
-            spec="", length=None, width=None, qty=1, unit="tin", total="1", operations="Glue strips in before assembly")
+    if p.tread == "carpet":
+        add(part_no="K3", description="Carpet adhesive", category="Consumable", material="Spray contact adhesive or carpet glue",
+            spec="", length=None, width=None, qty=1, unit="can", total="1",
+            operations="Glue the carpet to the slope board and landing after finishing")
+        add(part_no="K4", description="Staples for the carpet ends", category="Consumable", material="Stainless steel",
+            spec=f"{max(8, int(d.carpet + 4))} mm staples", length=None, width=None, qty=40, unit="pc", total="40",
+            operations="Every 40 mm across the toe and the top end of each piece, plus a few along the sides")
 
     sheet_cost = nesting.sheets * p.price_sheet if p.price_sheet else None
     hw_cost = p.price_hardware if p.price_hardware else None
-    costs = [c for c in (sheet_cost, rubber_cost, hw_cost) if c is not None]
+    costs = [c for c in (sheet_cost, carpet_cost, hw_cost) if c is not None]
     summary = {
         "Configuration ID": p.config_id(),
         "Revision": p.revision,
         "Blocks": "A front wedge, B rear box, C top wedge (stacked on B)",
         "Overall L × W × H (mm)": f"{d.overall_length:g} × {p.width:g} × {p.height:g}",
-        "Finished height incl. foot pads (mm)": f"{d.finished_height:g}",
+        "Finished height incl. pads and carpet (mm)": f"{d.finished_height:g}",
         "Lower blocks A/B height (mm)": f"{d.h1:g}",
         "Slopes front / top": f"{d.front.angle_deg:.1f}° / {d.top.angle_deg:.1f}°",
         "Top flats front / top (mm)": (f"{'triangle' if d.front.triangle else f'{p.front_flat:g}'} / "
@@ -93,14 +98,18 @@ def build_bom(design: Design, nesting: Nesting) -> Bom:
         "Walkway clear width (mm)": f"{d.inner_width:g}",
         "Box interior L × W × H (mm)": " × ".join(f"{v:g}" for v in d.box_interior),
         "Weight A / B / C (kg)": " / ".join(f"{b.weight_kg:.1f}" for b in design.blocks),
-        "Timber": f"{p.species}, edge-glued solid panels, {d.t:g} mm",
-        "Timber schedule": (f"housings {d.dado:g} mm deep (+{d.clearance:g} clearance); pins Ø{d.pin_dia:g} × {d.pin_length:g} "
-                            f"in Ø{d.pin_dia + 0.2:g} × {d.pin_hole_depth:g} blind holes, Ø{d.pin_dia + 0.5:g} through in base C"),
-        "Anti-slip tread": (f"{p.tread}, {p.tread_width:g} × {p.tread_depth:g} mm @ {p.tread_pitch:g}"
-                            + (f", {design.tread_pieces} pieces / {design.tread_total_m:.2f} m" if design.tread_pieces else "")),
+        "Total weight (kg)": f"{sum(b.weight_kg for b in design.blocks):.1f}",
+        "Timber": f"{material_name(p)}; sides {d.ts:g} mm, walking boards {d.td:g} mm, other panels {d.tp:g} mm",
+        "Timber schedule": (f"housings {d.dado:g} mm deep in the side panels (+{d.clearance:g} clearance); "
+                            f"stopper cleat {d.tp:g} × {d.stop_height:g} on B's lid locates C"),
+        "Anti-slip surface": (f"ribbed carpet {d.carpet:g} mm, {design.tread_pieces} pieces glued + stapled"
+                              if p.tread == "carpet" else "none (bare wood)"),
+        "Hand-holds": (f"{p.handhold_length:g} × {p.handhold_height:g} slots, front and rear of each block"
+                       if p.handholds else "none"),
         "Cabinet openings": p.opening_side,
         "Panel area (m², one face)": f"{wood_area:.3f}",
-        "Stock panels": f"{nesting.sheets} × {p.sheet_length:g} × {p.sheet_width:g} mm (grain {'kept' if p.keep_grain else 'free'})",
+        "Stock panels": (f"{nesting.describe()} ({p.sheet_length:g} × {p.sheet_width:g} mm, "
+                         f"grain {'kept' if p.keep_grain else 'free'})"),
         "Stock utilisation": f"{nesting.utilisation * 100:.0f}%",
         "Material cost estimate": f"{sum(costs):.2f}" if costs else "(enter prices to estimate)",
     }
@@ -142,7 +151,7 @@ def write_xlsx(bom: Bom, path: Path, design: Design) -> None:
     ws["A1"] = f"{p.project_name} — Bill of Materials"
     ws["A1"].font = Font(size=14, bold=True)
     ws["A2"] = (f"Config {p.config_id()}  ·  Rev {p.revision}  ·  "
-                f"{design.derived.overall_length:g} × {p.width:g} × {p.height:g} mm  ·  {p.species} {p.thickness} mm")
+                f"{design.derived.overall_length:g} × {p.width:g} × {p.height:g} mm  ·  {p.species} {p.side_thickness:g}/{p.deck_thickness:g}/{p.panel_thickness:g} mm")
     ws["A2"].font = Font(color="555555")
     r0 = 4
     for ci, (title, _, width) in enumerate(COLUMNS, 1):
@@ -173,6 +182,18 @@ def write_xlsx(bom: Bom, path: Path, design: Design) -> None:
     for i, (k, v) in enumerate(bom.summary.items(), 3):
         s.cell(row=i, column=1, value=k).font = Font(bold=True)
         s.cell(row=i, column=2, value=v).alignment = Alignment(wrap_text=True)
+
+    fs = wb.create_sheet("Fasteners")
+    widths = (8, 48, 34, 12, 8, 56)
+    for i, (title, w) in enumerate(zip(("Block", "Joint", "Fastener", "Size (mm)", "Qty", "Notes"), widths), 1):
+        c = fs.cell(row=1, column=i, value=title)
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = head_fill
+        fs.column_dimensions[get_column_letter(i)].width = w
+    for r, f in enumerate(design.fasteners, 2):
+        for i, v in enumerate((f.block, f.joint, f.fastener, f.size, f.qty, f.notes), 1):
+            fs.cell(row=r, column=i, value=v).border = border
+    fs.freeze_panes = "A2"
 
     prm = wb.create_sheet("Parameters")
     prm.column_dimensions["A"].width = 24

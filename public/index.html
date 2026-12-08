@@ -20,7 +20,7 @@
       <span class="logo" aria-hidden="true">▲</span>
       <div>
         <h1>Modular Dog Ramp Configurator</h1>
-        <p class="sub">3 solid-wood cabinet blocks. Adjust the sizes, check the model, export drawings, CNC files and BOM.</p>
+        <p class="sub">3 light wooden blocks beside your bed. Size it with the calculator, check it next to the bed, export drawings, CNC files and BOM.</p>
       </div>
     </div>
     <div class="actions">
@@ -44,12 +44,55 @@
           <button id="fit" class="chip" type="button">Fit view</button>
           <button id="view-side" class="chip" type="button">Side</button>
           <button id="view-iso" class="chip" type="button">Iso</button>
+          <button id="view-plan" class="chip" type="button">Plan</button>
         </div>
         <div id="busy" class="busy" hidden>Updating…</div>
       </div>
 
       <div class="kpis" id="kpis"></div>
+
+      <div class="card" id="calc">
+        <div class="card-head">
+          <h2>Size calculator</h2>
+          <span class="muted">Uses the bed and arrangement settings on the left</span>
+        </div>
+        <div class="calc-inputs">
+          <label>Dog <select id="calc-dog"></select></label>
+          <label>Steepest slope <span class="unit">°</span> <input id="calc-slope" type="number" min="15" max="35" step="0.5" placeholder="auto"></label>
+          <button id="calc-run" class="btn" type="button">Suggest sizes</button>
+          <button id="calc-apply" class="btn primary" type="button" disabled>Apply to the ramp</button>
+        </div>
+        <div id="calc-out" class="calc-out muted">Set the mattress height, bed length and arrangement on the left, pick the dog's size, then press Suggest sizes.</div>
+      </div>
+      <div class="card" id="ai">
+        <div class="card-head">
+          <h2>Photo-real render (AI)</h2>
+          <span class="muted" id="ai-note">Google Gemini repaints the current 3D view as a photo. Set up the view first.</span>
+        </div>
+        <div class="calc-inputs">
+          <label class="grow">Extra direction (optional) <input id="ai-style" type="text" maxlength="300" placeholder="e.g. evening light, dark oak floor"></label>
+          <button id="ai-run" class="btn primary" type="button">Render photo</button>
+        </div>
+        <div id="ai-out" class="ai-out" hidden>
+          <img id="ai-img" alt="AI photo-realistic render of the ramp">
+          <div class="ai-actions"><a id="ai-save" class="btn" download="ramp_render.png">Save image</a>
+            <span class="muted">AI image for presentation only. The drawings and 3D files are the reference.</span></div>
+        </div>
+      </div>
       <div id="messages" class="messages" aria-live="polite"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Fastener schedule</h2>
+          <span class="muted" id="fast-note"></span>
+        </div>
+        <div class="table-wrap">
+          <table id="fasteners">
+            <thead><tr><th>Block</th><th>Joint</th><th>Fastener</th><th>Size (mm)</th><th class="num">Qty</th><th>Notes</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
 
       <div class="card">
         <div class="card-head">

@@ -36,8 +36,9 @@ from .bom import Bom  # noqa: E402
 from .cnc import Nesting, draw_part  # noqa: E402
 from .geom2d import bbox, bulge_points  # noqa: E402
 from .geometry import Design, FlatPart  # noqa: E402
-from .params import NOSE, PLATE  # noqa: E402
+from .params import NOSE, PLATE, material_name  # noqa: E402
 from .hlr import project, view_basis  # noqa: E402
+from .layout import HEADBOARD, arranged, arrangement_text, bed_parts, block_transforms, footprint  # noqa: E402
 from .solids import SolidPart as Part3D  # noqa: E402
 
 A3 = (420.0, 297.0)
@@ -128,7 +129,7 @@ class Sheet:
             self.line((x, y), (x + width, y), "TABLE")
             cx = x
             for (_, w), val in zip(cols, r):
-                self.text(val, (cx + 1.2, y - row_h + 1.4), h=h, layer="TABLE")
+                self.text(val, (cx + 1.2, y - row_h + max(0.4, (row_h - h) / 2)), h=h, layer="TABLE")
                 cx += w
             y -= row_h
         self.line((x, y), (x + width, y), "TABLE")
@@ -154,7 +155,7 @@ class Sheet:
         cells = [
             (rows[0], [("SHEET", f"{sheet_no} / {sheet_count}"), ("REV", p.revision), ("DATE", _dt.date.today().isoformat())]),
             (rows[1], [("SCALE", scale_text), ("UNITS", "mm"), ("PROJECTION", "Third angle")]),
-            (rows[2], [("MATERIAL", f"{p.species} {p.thickness} mm"[:26]), ("CONFIG", p.config_id()), ("DRAWN", p.drawn_by or "-")]),
+            (rows[2], [("MATERIAL", f"{p.species} {p.side_thickness:g}/{p.deck_thickness:g}/{p.panel_thickness:g}"[:26]), ("CONFIG", p.config_id()), ("DRAWN", p.drawn_by or "-")]),
         ]
         for ry, items in cells:
             for (label, val), cx in zip(items, (x0, x0 + 60, x0 + 115)):
@@ -227,7 +228,7 @@ def assembly_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> S
     L, W, H = d.overall_length, p.width, p.height
     LA, LB, h1 = p.front_length, p.rear_length, d.h1
     lip = p.side_lip
-    Hm = H + lip + (p.tread_depth if p.tread == "wooden cleats" else 0) + 5
+    Hm = H + lip + 5
     den = _pick_scale(350, 160, L + W, Hm + W)
     s = 1 / den
     sh = Sheet("General arrangement", design, den)
@@ -263,7 +264,7 @@ def assembly_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> S
         sh.hdim(F(LA - p.front_flat, h1), F(LA, h1), oy + (h1 + lip) * s + 7)
     if not d.top.triangle:
         sh.hdim(F(L - p.top_flat, H), F(L, H), oy + (H + lip) * s + 7)
-    for x0, z0, w in ((0.0, 0.0, d.front), (LA, h1, d.top)):
+    for x0, z0, w in ((0.0, 0.0, d.front), (LA, h1 + d.pad, d.top)):
         A = w.angle_rad
         cx = x0 - NOSE / math.tan(A)
         r = max(60.0, min(w.x_anchor * 0.35, 260.0))
@@ -281,13 +282,16 @@ def assembly_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> S
 
     notes = [
         f"A front wedge · B rear box · C top wedge (stacks on B).  Slopes {d.front.angle_deg:.1f}° / {d.top.angle_deg:.1f}°  ·  "
-        f"walkway {d.inner_width:g}  ·  height with foot pads {d.finished_height:g}",
-        f"{p.species}, edge-glued solid panels {d.t:g} mm; glued housings {d.dado:g} deep; tread: {p.tread} "
-        f"{p.tread_width:g}×{p.tread_depth:g} @ {p.tread_pitch:g}; openings: {p.opening_side}",
+        f"walkway {d.inner_width:g}",
+        f"H = wood surface of the top landing; with pads and carpet {d.finished_height:g}.  "
+        f"Weights A / B / C: " + " / ".join(f"{b.weight_kg:.1f}" for b in design.blocks) + " kg",
+        f"{material_name(p)}: sides {d.ts:g}, walking boards {d.td:g}, other panels {d.tp:g} mm; housings {d.dado:g} deep",
+        f"Surface: {'ribbed carpet ' + format(d.carpet, 'g') + ' mm' if p.tread == 'carpet' else 'bare wood'}; "
+        f"openings: {p.opening_side}; hand-holds: {'yes' if p.handholds else 'no'}",
         "Hidden lines dashed. All dimensions in mm. Do not scale; cut from the DXF files.",
     ]
     for i, nt in enumerate(notes):
-        sh.text(nt, (FRAME + 4, 40 - i * 4.4), h=2.2)
+        sh.text(nt, (FRAME + 4, 44 - i * 4.4), h=2.2)
     sh.frame(n, total, _scale_text(den))
     return sh
 
@@ -327,13 +331,12 @@ def iso_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> Sheet:
     for b in design.blocks:
         at = _to_sheet(_block_anchor(design, b.code) + bex[b.code], right, upv, s2, dx2, dy2)
         _balloon(sh, at, (at[0] - 10, at[1] - 9), b.code)
-    pins = next((pt for pt in parts if pt.code == "D-B"), None)
-    if pins:
-        pr = pins.prisms[0]
-        cu = (pr.outer[0][0] + pr.outer[1][0]) / 2
-        tip = pr.frame.to_world([[cu, pr.outer[0][1], pr.w1]])[0] + bex["B"]
+    stop = next((pt for pt in parts if pt.code == "B6"), None)
+    if stop:
+        v, _ = stop.mesh()
+        tip = np.array([v[:, 0].mean(), v[:, 1].min() + 20.0, v[:, 2].max()]) + bex["B"]
         at = _to_sheet(tip, right, upv, s2, dx2, dy2)
-        _callout(sh, at, (at[0] - 40, at[1] + 6), f"4 locating pins Ø{d.pin_dia:g}")
+        _callout(sh, at, (at[0] - 40, at[1] + 6), "stopper cleat")
     plates = next((pt for pt in parts if pt.code == "HP-B"), None)
     if plates:
         pr = plates.prisms[0]
@@ -351,15 +354,17 @@ def iso_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> Sheet:
     sh.text("FRONT WEDGE A, PARTS APART (NTS) — B and C are built the same way", (18, 52), h=2.6)
     for pt, off in zip(parts_a, offs):
         at = _to_sheet(_part_anchor(pt) + np.asarray(off), right, upv, s3, dx3, dy3)
-        label = pt.code if not pt.code.startswith(("T-", "HP-", "F-")) else {"T": "tread", "HP": "plates", "F": "pads"}[pt.code.split("-")[0]]
+        label = pt.code if not pt.code.startswith(("T-", "HP-", "F-")) else {"T": "carpet", "HP": "plates", "F": "pads"}[pt.code.split("-")[0]]
         _callout(sh, at, (at[0] + 9, at[1] + 7), label, h=2.1)
 
     legend = [
         "HOW THE BLOCKS LOCK",
-        f"C sits on B: 4 hardwood pins in B's lid drop into 4 holes in C's base.",
+        "C sits on B's lid on anti-slip pads; a stopper cleat on the lid",
+        "fits a slot in C's underside, so C cannot slide off (lift to remove).",
         "A hooks onto B: 2 pairs of interlocking plates, recessed flush;",
         "lower A down next to B to lock, lift it to release.",
-        "A and B stand on 3 mm anti-slip pads.",
+        "All three blocks stand on 3 mm anti-slip pads.",
+        "Carry each block by its hand-hold slots (front and rear).",
     ]
     for i, t_ in enumerate(legend):
         sh.text(t_, (246, 128 - i * 4.6), h=2.6 if i == 0 else 2.2)
@@ -367,35 +372,35 @@ def iso_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> Sheet:
     return sh
 
 
-def _detail_pin(sh: Sheet, d, ox, oy):
-    """Section through B's lid and C's base at a pin (1:1)."""
-    t = d.t
-    W_ = 56.0
-    sh.poly([(ox, oy), (ox + W_, oy), (ox + W_, oy + t), (ox, oy + t)], "VISIBLE", True)               # B lid
-    sh.poly([(ox, oy + t), (ox + W_, oy + t), (ox + W_, oy + 2 * t), (ox, oy + 2 * t)], "VISIBLE", True)  # C base
-    cx = ox + W_ / 2
-    r = d.pin_dia / 2
-    z0 = oy + t - d.pin_hole_depth
-    sh.poly([(cx - r, z0), (cx + r, z0), (cx + r, z0 + d.pin_length), (cx - r, z0 + d.pin_length)], "VISIBLE", True)
-    rh, rt = (d.pin_dia + 0.2) / 2, (d.pin_dia + 0.5) / 2
-    sh.poly([(cx - rh, oy + t), (cx - rh, z0), (cx + rh, z0), (cx + rh, oy + t)], "HIDDEN")
-    sh.poly([(cx - rt, oy + t), (cx - rt, oy + 2 * t)], "HIDDEN")
-    sh.poly([(cx + rt, oy + t), (cx + rt, oy + 2 * t)], "HIDDEN")
-    sh.text("B LID", (ox + 1, oy + 2), h=2.0)
-    sh.text("C BASE", (ox + 1, oy + t + 2), h=2.0)
-    sh.vdim((cx + r, z0), (cx + r, oy + t), cx + 14, dimlfac=1)
-    sh.vdim((cx + r, oy + t), (cx + r, z0 + d.pin_length), cx + 22, dimlfac=1)
-    sh.hdim((cx - r, z0), (cx + r, z0), z0 - 6, override=f"Ø{d.pin_dia:g}", dimlfac=1)
-    sh.text("DETAIL 1 — LOCATING PIN (1:1)", (ox, oy - 14), h=2.6)
-    sh.text(f"Pin Ø{d.pin_dia:g}×{d.pin_length:g} glued in Ø{d.pin_dia + 0.2:g}×{d.pin_hole_depth:g} hole;",
-            (ox, oy - 18.5), h=2.0)
-    sh.text(f"base hole Ø{d.pin_dia + 0.5:g} through", (ox, oy - 22), h=2.0)
+def _detail_stopper(sh: Sheet, d, ox, oy):
+    """Section along the ramp at the rear of B and C: stopper cleat in the slot of C's underside (2:1)."""
+    k = 2.0
+    tp, hs, pad, c = d.tp, d.stop_height, d.pad, 1.0
+    W_ = 40.0
+    X = lambda x: ox + x * k  # noqa: E731
+    Y = lambda z: oy + z * k  # noqa: E731
+    sh.poly([(X(0), Y(-tp)), (X(W_), Y(-tp)), (X(W_), Y(0)), (X(0), Y(0))], "VISIBLE", True)          # B lid
+    xs1 = W_ - tp - c
+    xs0 = xs1 - tp
+    sh.poly([(X(xs0), Y(0)), (X(xs1), Y(0)), (X(xs1), Y(hs)), (X(xs0), Y(hs))], "VISIBLE", True)      # cleat
+    hatch = sh.msp.add_hatch(color=250, dxfattribs={"layer": "POCKET"})
+    hatch.paths.add_polyline_path([(X(xs0), Y(0)), (X(xs1), Y(0)), (X(xs1), Y(hs)), (X(xs0), Y(hs))], is_closed=True)
+    sh.poly([(X(W_ - tp), Y(pad)), (X(W_), Y(pad)), (X(W_), Y(pad + 30)), (X(W_ - tp), Y(pad + 30))], "VISIBLE", True)  # C back
+    sh.poly([(X(0), Y(pad)), (X(xs0 - c), Y(pad)), (X(xs0 - c), Y(pad + tp)), (X(0), Y(pad + tp))], "VISIBLE", True)   # C bottom
+    sh.text("B LID", (X(1), Y(-tp) + 2), h=2.0)
+    sh.text("C BOTTOM", (X(1), Y(pad) + 2), h=2.0)
+    sh.text("C BACK", (X(W_) + 2, Y(pad + 24)), h=2.0)
+    sh.vdim((X(xs0), Y(0)), (X(xs0), Y(hs)), X(xs0) - 4, dimlfac=1 / k)
+    sh.hdim((X(xs0), Y(hs)), (X(xs1), Y(hs)), Y(pad + 30) + 6, dimlfac=1 / k)
+    sh.text("DETAIL 1 — STOPPER CLEAT (2:1)", (ox, oy - tp * k - 14), h=2.6)
+    sh.text(f"Cleat {tp:g} × {hs:g} glued + screwed on B's lid, {c:g} mm clear", (ox, oy - tp * k - 18.5), h=2.0)
+    sh.text(f"all round in C's slot; C stands {pad:g} mm up on its pads.", (ox, oy - tp * k - 22), h=2.0)
 
 
 def _detail_plates(sh: Sheet, d, ox, oy):
     """Section through A's back panel and B's front panel at a hook plate (1:2)."""
     k = 0.5
-    t, ph, pd = d.t * k, PLATE[1] * k, PLATE[2] * k
+    t, ph, pd = d.tp * k, PLATE[1] * k, PLATE[2] * k
     hgt = 90 * k * 1.4
     sh.poly([(ox, oy), (ox + t, oy), (ox + t, oy + hgt), (ox, oy + hgt)], "VISIBLE", True)             # A back
     sh.poly([(ox + t, oy), (ox + 2 * t, oy), (ox + 2 * t, oy + hgt), (ox + t, oy + hgt)], "VISIBLE", True)  # B front
@@ -419,43 +424,26 @@ def _detail_plates(sh: Sheet, d, ox, oy):
     sh.text("into A's back and B's front.", (ox - 6, oy - 22), h=2.0)
 
 
-def _detail_tread(sh: Sheet, p, d, ox, oy):
-    """Section along the slope board through the tread (1:1)."""
-    t, tw, dt, pitch = d.t, p.tread_width, p.tread_depth, p.tread_pitch
-    length = min(2 * pitch + tw + 20, 130.0)
-    sh.text("DETAIL 3 — ANTI-SLIP TREAD (1:1)", (ox, oy - 14), h=2.6)
-    if p.tread == "none":
-        sh.poly([(ox, oy), (ox + length, oy), (ox + length, oy + t), (ox, oy + t)], "VISIBLE", True)
-        sh.text("No tread selected.", (ox, oy - 18.5), h=2.0)
+def _detail_carpet(sh: Sheet, p, d, ox, oy):
+    """Section across the walking surface at a side panel: carpet between the side rails (1:1)."""
+    ts, td, c, lip = d.ts, d.td, d.carpet, p.side_lip
+    length = 70.0
+    sh.text("DETAIL 3 — ANTI-SLIP CARPET (1:1)", (ox, oy - 14), h=2.6)
+    # side panel (left) with the walking board housed into it
+    sh.poly([(ox, oy - 10), (ox + ts, oy - 10), (ox + ts, oy + td + lip), (ox, oy + td + lip)], "VISIBLE", True)
+    sh.poly([(ox + ts - d.dado, oy), (ox + length, oy), (ox + length, oy + td), (ox + ts - d.dado, oy + td)], "VISIBLE", True)
+    if p.tread != "carpet":
+        sh.text("Bare wood (no carpet).", (ox, oy - 18.5), h=2.0)
         return
-    xs = [ox + 10 + tw / 2 + i * pitch for i in range(3) if 10 + tw / 2 + i * pitch + tw / 2 < length - 5]
-    top = oy + t
-    if p.tread == "wooden cleats":
-        sh.poly([(ox, oy), (ox + length, oy), (ox + length, top), (ox, top)], "VISIBLE", True)
-        for x in xs:
-            sh.poly([(x - tw / 2, top), (x + tw / 2, top), (x + tw / 2, top + dt), (x - tw / 2, top + dt)], "VISIBLE", True)
-    else:
-        g = tw + (0.2 if p.tread == "rubber strips" else 0.0)
-        pts = [(ox, oy), (ox + length, oy), (ox + length, top)]
-        for x in reversed(xs):
-            pts += [(x + g / 2, top), (x + g / 2, top - dt), (x - g / 2, top - dt), (x - g / 2, top)]
-        pts += [(ox, top)]
-        sh.poly(pts, "VISIBLE", True)
-        if p.tread == "rubber strips":
-            for x in xs:
-                hatch = sh.msp.add_hatch(color=250, dxfattribs={"layer": "POCKET"})
-                hatch.paths.add_polyline_path([(x - tw / 2, top - dt), (x + tw / 2, top - dt), (x + tw / 2, top),
-                                               (x - tw / 2, top)], is_closed=True)
-    if len(xs) >= 2:
-        sh.hdim((xs[0], top), (xs[1], top), top + 8, dimlfac=1)
-    if xs:
-        sh.hdim((xs[0] - tw / 2, top), (xs[0] + tw / 2, top), top + 14, dimlfac=1)
-        sh.vdim((xs[0] + tw / 2, top - (0 if p.tread == "wooden cleats" else dt)),
-                (xs[0] + tw / 2, top + (dt if p.tread == "wooden cleats" else 0)), ox + length + 6, dimlfac=1)
-    label = {"rubber strips": f"Rubber strips {tw:g}×{dt:g} glued into grooves; ends run into the housings",
-             "grooves": f"Grooves {tw:g} wide × {dt:g} deep, open at both edges",
-             "wooden cleats": f"Hardwood cleats {tw:g}×{dt:g} glued on"}[p.tread]
-    sh.text(label, (ox, oy - 18.5), h=2.0)
+    top = oy + td
+    sh.poly([(ox + ts + 1, top), (ox + length, top), (ox + length, top + c), (ox + ts + 1, top + c)], "VISIBLE", True)
+    hatch = sh.msp.add_hatch(color=250, dxfattribs={"layer": "POCKET"})
+    hatch.paths.add_polyline_path([(ox + ts + 1, top), (ox + length, top), (ox + length, top + c), (ox + ts + 1, top + c)],
+                                  is_closed=True)
+    sh.vdim((ox + length, top), (ox + length, top + c), ox + length + 6, dimlfac=1)
+    sh.vdim((ox, top), (ox, oy + td + lip), ox - 6, dimlfac=1)
+    sh.text(f"Ribbed carpet {c:g} mm, glued; ends stapled, trimmed flush;", (ox, oy - 18.5), h=2.0)
+    sh.text(f"one piece per wedge over slope + landing, {lip - c:g} mm rail above it.", (ox, oy - 22), h=2.0)
 
 
 def parts_list_sheet(design: Design, bom: Bom, n: int, total: int) -> Sheet:
@@ -468,36 +456,143 @@ def parts_list_sheet(design: Design, bom: Bom, n: int, total: int) -> Sheet:
             size = f"{ln.length:g}" + (f" × {ln.width:g}" if ln.width else "")
         rows.append([str(ln.item), ln.part_no, ln.description[:46], f"{ln.qty:g}", size, ln.spec[:16]])
     cols = [("ITEM", 9), ("PART", 13), ("DESCRIPTION", 78), ("QTY", 10), ("SIZE (mm)", 28), ("SPEC", 24)]
-    row_h = min(4.4, 118 / (len(rows) + 1))
+    row_h = min(4.4, 122 / (len(rows) + 1))
     sh.text("PARTS LIST", (FRAME + 5, A3[1] - FRAME - 6), h=2.8)
-    sh.table(FRAME + 5, A3[1] - FRAME - 9, cols, rows, row_h=row_h, h=1.9)
+    sh.table(FRAME + 5, A3[1] - FRAME - 9, cols, rows, row_h=row_h, h=min(1.9, row_h * 0.62))
 
     steps = [
         "ASSEMBLY — each block",
         "1. Sand all parts 180 grit, break the edges R2.",
-        "2. Glue the rubber strips into the grooves (contact adhesive)." if p.tread == "rubber strips" else
-        ("2. Glue the cleats across the slope and landing." if p.tread == "wooden cleats" else "2. (no tread parts)"),
-        "3. Lay one side panel inner face up, glue its housings and fit",
+        "2. Lay one side panel inner face up, glue its housings and fit",
         "    bottom, back / front, slope board, top flat or lid.",
-        "4. Glue the second side panel on; clamp square 1 h, wipe glue.",
-        f"5. Finish: {p.finish}, 2 coats.",
+        "3. Glue the second side panel on; clamp square 1 h, wipe glue.",
+        f"4. Finish: {p.finish}, 2 coats.",
+        ("5. Glue the carpet on each wedge (slope + landing, ribs across)," if p.tread == "carpet" else "5. (no carpet)"),
+        "    staple the ends, trim flush with a sharp knife." if p.tread == "carpet" else "",
         "HARDWARE",
-        f"6. Glue the 4 pins into B's lid ({d.pin_length - d.pin_hole_depth:g} mm proud).",
+        "6. Glue and screw the stopper cleat on B's lid (see detail 1).",
         "7. Screw the hook plates into the recesses of A and B" if p.hook_plates else "7. (no hook plates)",
         "    (A's halves 2 mm higher so A rests on its pads)." if p.hook_plates else "",
-        "8. Stick 4 foot pads under A and 4 under B." if p.foot_pads else "8. (no foot pads)",
+        "8. Stick 4 foot pads under each block (A, B and C)." if p.foot_pads else "8. (no foot pads)",
         "SET-UP",
-        "9. Place B against the bed. Lower A onto B so the plates",
-        "    engage. Lower C onto the pins on B's lid.",
+        ("9. Place B against the bed. Lower A onto B so the plates" if p.layout != "L" else
+         f"9. Stand B end-on to the bed. Stand A beside B, its back against"),
+        ("    engage. Lower C onto B's lid over the stopper cleat." if p.layout != "L" else
+         f"    B's {p.bed_side} side, flush with B's front; lower it so the plates engage."),
+        "    Lower C onto B's lid over the stopper cleat." if p.layout == "L" else "",
     ]
     for i, t_ in enumerate([s_ for s_ in steps if s_]):
         bold = t_.isupper() or t_.startswith("ASSEMBLY")
         sh.text(t_, (196, A3[1] - FRAME - 6 - i * 4.7), h=2.6 if bold else 2.2)
 
-    _detail_pin(sh, d, 26, 78)
-    _detail_plates(sh, d, 120, 70)
-    _detail_tread(sh, p, d, 196, 78 if p.tread != "wooden cleats" else 74)
+    # fastener schedule (every screw, pad and staple, by block)
+    fs = design.fasteners
+    if fs:
+        grouped: dict[tuple, list] = {}
+        for f in fs:                                  # one row per block, fastener and size
+            g = grouped.setdefault((f.block, f.fastener, f.size), [[], 0])
+            tgt = f.joint.split("→")[-1].strip().split(" ")[0] if "→" in f.joint else f.joint
+            if tgt not in g[0]:
+                g[0].append(tgt)
+            g[1] += f.qty
+        rows = []
+        for (blk, kind, size), (tg, q) in grouped.items():
+            if "plate fixing" in kind:
+                label = "Screw, hook-plate halves"
+            elif "stopper" in kind:
+                label = "Screw, stopper cleat → lid"
+            elif "screw" in kind.lower():
+                label = "Screw, side panels → " + ", ".join(tg)
+            elif "pad" in kind.lower():
+                label = "Anti-slip foot pads"
+            else:
+                label = f"{kind}s, carpet ends"
+            rows.append([blk, label[:46], size, str(q)])
+        cols = [("BLK", 9), ("JOINT", 82), ("SIZE (mm)", 22), ("QTY", 10)]
+        y_top = A3[1] - FRAME - 6 - (len([s_ for s_ in steps if s_]) + 0.6) * 4.7
+        rh = min(3.6, (y_top - 120) / (len(rows) + 2))
+        sh.text("FASTENER SCHEDULE", (196, y_top), h=2.6)
+        sh.table(196, y_top - 2.5, cols, rows, row_h=rh, h=min(1.9, rh * 0.62))
+    _detail_stopper(sh, d, 26, 78)
+    _detail_plates(sh, d, 132, 70)
+    _detail_carpet(sh, p, d, 216, 76)
     sh.frame(n, total, "AS SHOWN")
+    return sh
+
+
+def layout_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> Sheet:
+    """Room layout: plan of the ramp beside the sample bed with the clearances, plus a 3D view."""
+    p, d = design.params, design.derived
+    fp = footprint(p)
+    room = arranged(parts, p) + bed_parts(p)
+    bx0, by0, bx1, by1 = fp.bed
+    X0, Y0 = min(bx0, fp.x0) - 150, min(by0, fp.y0) - 150
+    X1, Y1 = max(bx1 + HEADBOARD[0], fp.x1) + 150, max(by1, fp.y1) + 150
+    den = _pick_scale(215, 190, X1 - X0, Y1 - Y0)
+    s_ = 1 / den
+    sh = Sheet("Room layout", design, den)
+    ox, oy = 30 - X0 * s_, 75 - Y0 * s_
+    vis, _ = project(room, (0, 0, -1), up=(0, 1, 0), hidden=False)
+    _place(sh, vis, s_, ox, oy, "VISIBLE")
+    P = lambda x, y: (ox + x * s_, oy + y * s_)  # noqa: E731
+    sh.text("PLAN (from above)", (30, 70 - 4), h=2.8)
+    side_edge = p.bed_edge == "side"
+    if p.layout == "straight, alongside":
+        y_dim = oy + (min(by0, fp.y0) * s_) - 8
+        if side_edge:
+            sh.hdim(P(bx0, fp.y0), P(fp.x0, fp.y0), y_dim)
+        sh.hdim(P(fp.x0, fp.y0), P(fp.x1, fp.y0), y_dim)
+        if side_edge and fp.head_space > 0:
+            sh.hdim(P(fp.x1, fp.y0), P(bx1, fp.y0), y_dim)
+        sh.vdim(P(fp.x0, fp.y0), P(fp.x0, fp.y1), ox + fp.x0 * s_ - 10)
+    else:
+        x_dim = ox + min(fp.x0, bx0) * s_ - 10
+        if side_edge:                  # gap between the bed's foot and the ramp
+            if fp.head_sign > 0:
+                sh.vdim(P(fp.x0, by0), P(fp.x0, fp.y0), x_dim)
+            else:
+                sh.vdim(P(fp.x0, fp.y1), P(fp.x0, by1), x_dim)
+        sh.vdim(P(fp.x0, fp.y0), P(fp.x0, fp.y1), x_dim)
+        sh.hdim(P(fp.x0, fp.y0), P(fp.x1, fp.y0), oy + min(by0, fp.y0) * s_ - 8)
+    tf = block_transforms(p)
+    for b in design.blocks:
+        R, t = tf[b.code]
+        cx = b.origin[0] + b.length * {"A": 0.55, "B": 0.3, "C": 0.75}[b.code]
+        c = R @ np.array([cx, p.width * 0.5, 0.0]) + t
+        at = P(c[0], c[1])
+        sh.msp.add_circle(at, 3.4, dxfattribs={"layer": "BALLOON"})
+        sh.text(b.code, at, h=2.8, align=TextEntityAlignment.MIDDLE_CENTER, layer="BALLOON")
+    sh.text("BED", P((bx0 + bx1) / 2, (by0 + by1) / 2), h=3.2, align=TextEntityAlignment.MIDDLE_CENTER)
+
+    if p.layout == "straight, alongside":         # look from the room side, towards the bed
+        vy = 1.25 if p.bed_side == "left" else -1.25
+    else:                                          # look from the foot end of the bed towards its head
+        vy = 1.25 * fp.head_sign if fp.bed_axis == "y" else (1.25 if p.bed_side == "left" or p.layout != "L" else -1.25)
+    vd = (1.0, vy, -0.85)
+    vis, _ = project(room, vd, hidden=False)
+    sc, dx, dy = _fit(vis, (262, 120, 404, 270))
+    _place(sh, vis, sc, dx, dy, "VISIBLE")
+    sh.text("WITH THE SAMPLE BED (NTS)", (262, 113), h=2.8)
+
+    diff = d.finished_height - p.bed_height
+    notes = [
+        "Arrangement: " + arrangement_text(p),
+        f"Along the bed {fp.along_bed:g} mm, into the room {fp.into_room:g} mm.",
+        f"Overall ramp length (A + B) {p.front_length + p.rear_length:g} mm.",
+        (f"Low end kept {p.foot_clearance:g} mm back from the foot of the bed," if side_edge else
+         "Centred on the foot end of the bed."),
+        "so nobody kicks it walking round the corner." if side_edge else "",
+        f"Top landing with pads and carpet {d.finished_height:g} mm; mattress top {p.bed_height:g} mm "
+        f"({'level' if abs(diff) < 10 else f'{abs(diff):.0f} mm ' + ('above' if diff > 0 else 'below')}).",
+        "The bed is a sample for checking the fit; it is not part of the order.",
+    ]
+    if p.layout == "L":
+        notes.insert(2, f"A stands beside B, its back against B's {p.bed_side} side (hook plates there).")
+        notes.insert(3, "The dog steps across from A's landing onto C's toe (no rail there) and turns up C.")
+    notes = [t_ for t_ in notes if t_]
+    for i, t_ in enumerate(notes):
+        sh.text(t_, (262, 100 - i * 4.4), h=2.1)
+    sh.frame(n, total, _scale_text(den))
     return sh
 
 
@@ -636,11 +731,12 @@ def nesting_sheet(design: Design, nesting: Nesting, si: int, n: int, total: int)
     sh.vdim((ox + p.sheet_length * s, oy), (ox + p.sheet_length * s, oy + p.sheet_width * s), ox + p.sheet_length * s + 8)
     on = [pl for pl in nesting.placements if pl.sheet == si]
     used = sum(pl.part.area_m2 for pl in on) * 1e6 / (p.sheet_length * p.sheet_width)
-    sh.text(f"Stock {p.sheet_length:g} × {p.sheet_width:g} × {p.thickness} mm {p.species} (edge-glued, grain along the length)  ·  "
-            f"{len(on)} parts  ·  utilisation {used * 100:.0f}%  ·  gap {p.part_gap:g}, margin {p.sheet_margin:g}",
+    sh.text(f"Stock {p.sheet_length:g} × {p.sheet_width:g} × {nesting.thickness[si]:g} mm {material_name(p)} "
+            f"(grain along the length)", (FRAME + 6, 47), h=2.4)
+    sh.text(f"{len(on)} parts  ·  utilisation {used * 100:.0f}%  ·  gap {p.part_gap:g}, margin {p.sheet_margin:g}",
             (FRAME + 6, 42), h=2.4)
-    sh.text("Bounding-box nesting for quoting; parts keep the grain along the stock length. "
-            "Your CNC shop may re-nest with their own CAM.", (FRAME + 6, 37), h=2.1)
+    sh.text("Bounding-box nesting for quoting; parts keep the grain along the stock length.", (FRAME + 6, 37), h=2.1)
+    sh.text("Your CNC shop may re-nest with their own CAM.", (FRAME + 6, 33), h=2.1)
     sh.frame(n, total, _scale_text(den))
     return sh
 
@@ -700,11 +796,11 @@ def export_drawings(design: Design, parts: list[Part3D], bom: Bom, nesting: Nest
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     n_parts = math.ceil(len(design.flats) / 2)
-    total = 3 + n_parts + nesting.sheets
+    total = 4 + n_parts + nesting.sheets
     asm = [assembly_sheet(design, parts, 1, total), iso_sheet(design, parts, 2, total),
-           parts_list_sheet(design, bom, 3, total)]
-    detail = part_sheets(design, 4, total)
-    nest = [nesting_sheet(design, nesting, si, 4 + n_parts + si, total) for si in range(nesting.sheets)]
+           parts_list_sheet(design, bom, 3, total), layout_sheet(design, parts, 4, total)]
+    detail = part_sheets(design, 5, total)
+    nest = [nesting_sheet(design, nesting, si, 5 + n_parts + si, total) for si in range(nesting.sheets)]
 
     files = []
     asm[0].doc.saveas(out / "assembly_A3.dxf")
