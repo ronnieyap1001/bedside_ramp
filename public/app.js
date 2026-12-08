@@ -11,6 +11,7 @@ async function init() {
   const data = await res.json();
   schema = data.schema;
   defaults = data.defaults;
+  if (!data.ai_render) $("#ai-note").textContent = "Not set up yet: needs a GEMINI_API_KEY in the server settings.";
   $("#calc-dog").innerHTML = data.dogs.map((d, i) => `<option ${i === 1 ? "selected" : ""}>${d}</option>`).join("");
   params = { ...defaults };
   try {
@@ -199,7 +200,7 @@ $("#calc-apply").addEventListener("click", () => {
 });
 
 // ---------------------------------------------------------------- 3D viewer
-let renderer, scene, camera, controls, group, explodeT = 0, explodeTarget = 0;
+let renderer, scene, camera, controls, group, grid, explodeT = 0, explodeTarget = 0;
 
 function initViewer() {
   const host = $("#viewer");
@@ -216,7 +217,7 @@ function initViewer() {
   const sun = new THREE.DirectionalLight(0xffffff, 1.6);
   sun.position.set(-1500, -2500, 3000);
   scene.add(sun);
-  const grid = new THREE.GridHelper(4000, 40, 0xb8b2a8, 0xd4cfc6);
+  grid = new THREE.GridHelper(4000, 40, 0xb8b2a8, 0xd4cfc6);
   grid.rotation.x = Math.PI / 2;
   grid.material.transparent = true;
   grid.material.opacity = 0.5;
@@ -341,6 +342,48 @@ $("#export").addEventListener("click", async (e) => {
     toast(`Exported ${name}`);
   } catch (err) {
     toast(`Export failed: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+});
+
+// ---------------------------------------------------------------- AI photo render
+function viewerSnapshot(maxSide = 1536) {
+  // the WebGL canvas is transparent: paint it over the page background, capped in size
+  grid.visible = false;                       // no CAD grid in the photo
+  renderer.render(scene, camera);
+  const src = renderer.domElement;
+  const k = Math.min(1, maxSide / Math.max(src.width, src.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(src.width * k);
+  c.height = Math.round(src.height * k);
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#f4f1ec";
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(src, 0, 0, c.width, c.height);
+  grid.visible = true;
+  return c.toDataURL("image/png");
+}
+
+$("#ai-run").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = "Rendering… (≈20 s)";
+  try {
+    const res = await fetch("/api/render", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ params, image: viewerSnapshot(), style: $("#ai-style").value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    $("#ai-img").src = data.image;
+    $("#ai-save").href = data.image;
+    $("#ai-out").hidden = false;
+    $("#ai-out").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (err) {
+    toast(`Render failed: ${err.message}`);
   } finally {
     btn.disabled = false;
     btn.textContent = label;

@@ -64,6 +64,21 @@
         </div>
         <div id="calc-out" class="calc-out muted">Set the mattress height, bed length and arrangement on the left, pick the dog's size, then press Suggest sizes.</div>
       </div>
+      <div class="card" id="ai">
+        <div class="card-head">
+          <h2>Photo-real render (AI)</h2>
+          <span class="muted" id="ai-note">Google Gemini repaints the current 3D view as a photo. Set up the view first.</span>
+        </div>
+        <div class="calc-inputs">
+          <label class="grow">Extra direction (optional) <input id="ai-style" type="text" maxlength="300" placeholder="e.g. evening light, dark oak floor"></label>
+          <button id="ai-run" class="btn primary" type="button">Render photo</button>
+        </div>
+        <div id="ai-out" class="ai-out" hidden>
+          <img id="ai-img" alt="AI photo-realistic render of the ramp">
+          <div class="ai-actions"><a id="ai-save" class="btn" download="ramp_render.png">Save image</a>
+            <span class="muted">AI image for presentation only. The drawings and 3D files are the reference.</span></div>
+        </div>
+      </div>
       <div id="messages" class="messages" aria-live="polite"></div>
 
       <div class="card">

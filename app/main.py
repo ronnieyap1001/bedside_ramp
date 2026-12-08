@@ -11,10 +11,10 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
-
-from ramp.export import export_all, prepare
 from pydantic import BaseModel
 
+from ramp import ai_render
+from ramp.export import export_all, prepare
 from ramp.geometry import DesignError
 from ramp.layout import DOGS, arranged, bed_parts, footprint, room_warnings, suggest
 from ramp.mesh import web_meshes
@@ -28,7 +28,8 @@ app = FastAPI(title="Modular Dog Ramp Configurator")
 
 @app.get("/api/schema")
 def schema():
-    return {"schema": RampParams.model_json_schema(), "defaults": RampParams().model_dump(), "dogs": list(DOGS)}
+    return {"schema": RampParams.model_json_schema(), "defaults": RampParams().model_dump(), "dogs": list(DOGS),
+            "ai_render": ai_render.configured()}
 
 
 @app.post("/api/preview")
@@ -64,6 +65,21 @@ class SuggestRequest(BaseModel):
 def suggest_sizes(req: SuggestRequest):
     """Size calculator: block sizes for this bed, dog and arrangement."""
     return suggest(req.params, req.dog, req.max_slope)
+
+
+class RenderRequest(BaseModel):
+    params: RampParams
+    image: str                # PNG screenshot of the viewer, base64 or a data: URL
+    style: str = ""           # optional extra direction from the user
+
+
+@app.post("/api/render")
+def render_photo(req: RenderRequest):
+    """Photo-realistic render of the current view with Gemini (needs GEMINI_API_KEY on the server)."""
+    try:
+        return ai_render.render(req.image, req.params, req.style)
+    except ai_render.RenderError as e:
+        return JSONResponse(status_code=e.status, content={"error": e.message})
 
 
 @app.post("/api/export")

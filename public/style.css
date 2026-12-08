@@ -110,3 +110,8 @@ td.ops { color: var(--muted); min-width: 220px; }
 .err-ink { color: var(--err-ink); }
 .field input[type="color"] { width: 100%; height: 30px; padding: 2px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface-2); }
 @media (max-width: 640px) { .calc-inputs > * { flex: 1 1 100%; } }
+.calc-inputs .grow { flex: 1 1 260px; }
+.calc-inputs .grow input { width: 100%; box-sizing: border-box; }
+.ai-out img { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
+.ai-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; font-size: 12.5px; }
+a.btn { text-decoration: none; display: inline-block; }

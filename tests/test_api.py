@@ -41,3 +41,48 @@ def test_suggest_endpoint_and_bed_in_preview():
     assert any(m["material"] == "bed" for m in prev["meshes"])
     assert any(m["material"] == "screw" for m in prev["meshes"])
     assert prev["fasteners"]
+
+
+PNG_1PX = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
+
+
+def test_render_needs_api_key(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    assert client.get("/api/schema").json()["ai_render"] is False
+    r = client.post("/api/render", json={"params": {}, "image": PNG_1PX})
+    assert r.status_code == 503 and "GEMINI_API_KEY" in r.json()["error"]
+
+
+def test_render_calls_gemini(monkeypatch):
+    import io
+    import json
+
+    from ramp import ai_render
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    seen = {}
+
+    def fake_urlopen(req, timeout):
+        seen["url"], seen["key"] = req.full_url, req.get_header("X-goog-api-key")
+        seen["body"] = json.loads(req.data)
+        reply = {"candidates": [{"content": {"parts": [{"text": "here"},
+                                                       {"inlineData": {"mimeType": "image/png", "data": PNG_1PX}}]}}]}
+        return io.BytesIO(json.dumps(reply).encode())
+
+    monkeypatch.setattr(ai_render.urllib.request, "urlopen", fake_urlopen)
+    r = client.post("/api/render", json={"params": {"species": "Paulownia"}, "image": "data:image/png;base64," + PNG_1PX,
+                                         "style": "evening light"})
+    assert r.status_code == 200, r.text
+    assert r.json()["image"] == "data:image/png;base64," + PNG_1PX
+    assert seen["key"] == "test-key" and ai_render.DEFAULT_MODEL in seen["url"]
+    parts = seen["body"]["contents"][0]["parts"]
+    assert "Paulownia" in parts[0]["text"] and "evening light" in parts[0]["text"]
+    assert parts[1]["inline_data"]["data"] == PNG_1PX
+
+
+def test_render_reports_no_image():
+    import pytest
+
+    from ramp import ai_render
+    with pytest.raises(ai_render.RenderError):
+        ai_render.parse_response({"promptFeedback": {"blockReason": "SAFETY"}})

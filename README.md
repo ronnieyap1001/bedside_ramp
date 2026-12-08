@@ -53,7 +53,7 @@ python -m pytest -q
 ```
 
 ### Deployment (Vercel)
-- `app/main.py` is the FastAPI app (Vercel detects it automatically). It serves `/api/schema`, `/api/preview` and `/api/export`.
+- `app/main.py` is the FastAPI app (Vercel detects it automatically). It serves `/api/schema`, `/api/preview`, `/api/suggest`, `/api/render` and `/api/export`.
 - `public/` holds the web page, which Vercel serves from its CDN.
 - `vercel.json` allows exports up to 300 s and keeps tests/presets out of the function.
 - `requirements.txt` holds only the light runtime libraries (~220 MB installed; Vercel's limit is 500 MB). The 3D engine is our own: every part is a flat profile extruded to thickness, so we write STEP, 3DM, STL and GLB ourselves. A full CAD kernel such as OpenCascade (~380 MB) is not needed.
@@ -136,6 +136,17 @@ For the chosen dog size (small / medium / large: slope 20° / 22° / 24°, width
 
 You can set the steepest slope yourself. "Apply to the ramp" copies the sizes into the form.
 
+### Photo-real render (AI)
+
+"Render photo" sends a screenshot of the current 3D view (without the floor grid) to Google Gemini's image model, which repaints it as an interior photo. The prompt keeps the camera, shapes and sizes and describes the wood species, finish, carpet and bed colours from the form; an optional box adds your own direction (light, floor, room). The result can be saved as a PNG. It is for presentation only: the drawings and 3D files stay the reference.
+
+Setup (once):
+1. Create an API key at Google AI Studio (aistudio.google.com → Get API key). Image generation needs billing on that Google Cloud project; each image costs a few US cents.
+2. In Vercel: project `bedside-ramp` → Settings → Environment Variables → add `GEMINI_API_KEY` (Production and Preview), then redeploy.
+3. Optional: `GEMINI_IMAGE_MODEL` picks another Gemini image model (default `gemini-2.5-flash-image`).
+
+The key stays on the server (`ramp/ai_render.py` calls Gemini; the browser never sees it). Without a key the button explains what is missing. Nothing is stored.
+
 ### Rules and warnings built in
 - **Errors** block export:
   - slope over 38°;
@@ -181,7 +192,8 @@ ramp/cnc.py        per-part DXF, sheet nesting (MaxRects)
 ramp/bom.py        BOM lines, summary, CSV + XLSX
 ramp/drawings.py   A3 drawing sheets (hidden-line projection, dimensions, title block) → DXF + PDF
 ramp/export.py     runs everything, writes the folder + ZIP
-app/main.py        FastAPI: /api/schema, /api/preview, /api/suggest, /api/export
+ramp/ai_render.py  photo-real render of the 3D view with Gemini (key from GEMINI_API_KEY)
+app/main.py        FastAPI: /api/schema, /api/preview, /api/suggest, /api/render, /api/export
 public/            configurator web page (Three.js viewer)
 ```
 
