@@ -12,6 +12,7 @@ async function init() {
   schema = data.schema;
   defaults = data.defaults;
   if (!data.ai_render) $("#ai-note").textContent = "Not set up yet: needs a GEMINI_API_KEY in the server settings.";
+  setupAi(data.ai_options);
   $("#calc-dog").innerHTML = data.dogs.map((d, i) => `<option ${i === 1 ? "selected" : ""}>${d}</option>`).join("");
   params = { ...defaults };
   try {
@@ -625,15 +626,45 @@ function viewerSnapshot(maxSide = 1536) {
   ctx.drawImage(src, 0, 0, c.width, c.height);
   helpers.visible = true;
   paintUnits();
-  return c.toDataURL("image/jpeg", 0.92);   // JPEG keeps the request well under Vercel's 4.5 MB body limit
+  return { image: c.toDataURL("image/jpeg", 0.92), w: c.width, h: c.height };   // JPEG keeps requests small
 }
 
-// Reference photos: shrunk in the browser (longest side 1024 px, JPEG) so the request stays small.
-const MAX_REFS = 3;
+// Reference photos: shrunk in the browser (longest side 1536 px, JPEG) so the request stays small.
+let aiMaxRefs = 4;
 const REF_ROLES = [["room", "Room"], ["style", "Style / light"], ["material", "Material"], ["other", "Other"]];
-let aiRefs = [];   // { image: dataURL, role }
+const ROLE_NAMES = { view: "the 3D view", room: "room photo", style: "style reference", material: "material reference", other: "reference" };
+let aiRefs = [];   // { image: dataURL, role, w, h }
+let aiOpts = { aspect_ratios: [], image_sizes: [], models: [], default_model: "" };
+let promptEdited = false, promptTimer = null, promptSeq = 0;
 
-function shrinkImage(file, maxSide = 1024) {
+function setupAi(opts) {
+  if (!opts) return;
+  aiOpts = opts;
+  aiMaxRefs = opts.max_references || 4;
+  $("#ai-ref-max").textContent = aiMaxRefs;
+  $("#ai-models").innerHTML = opts.models.map((m) => `<option value="${m.id}">${m.label}</option>`).join("");
+  $("#ai-model").value = opts.default_model;
+  $("#ai-models-hint").textContent = "Models: " + opts.models.map((m) => `${m.id} (${m.label})`).join("; ") +
+    ". You can type any other Gemini image model id.";
+  $("#ai-aspect").insertAdjacentHTML("beforeend", opts.aspect_ratios.map((r) => `<option>${r}</option>`).join(""));
+  $("#ai-size").insertAdjacentHTML("beforeend", opts.image_sizes.map((r) => `<option>${r}</option>`).join(""));
+  updateModeHint();
+}
+
+const aiMode = () => document.querySelector('input[name="ai-mode"]:checked').value;
+const hasRoom = () => aiRefs.some((r) => r.role === "room");
+
+function updateModeHint() {
+  const m = aiMode();
+  const hint = m === "room" && !hasRoom()
+    ? "Add a reference image tagged Room: that photo is what the ramp gets placed into. Without one this runs as a New photo."
+    : m === "room" ? "The ramp is added to your room photo; the 3D view tells the model what the ramp looks like."
+    : m === "generate" ? "A new real-looking photo. Room photos guide the setting; it won't be the identical view."
+    : "Keeps the 3D view's camera and the ramp's exact shape, and makes everything photo-real.";
+  $("#ai-mode-hint").textContent = hint;
+}
+
+function shrinkImage(file, maxSide = 1536) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -647,12 +678,14 @@ function shrinkImage(file, maxSide = 1024) {
       ctx.fillRect(0, 0, c.width, c.height);
       ctx.drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
-      resolve(c.toDataURL("image/jpeg", 0.85));
+      resolve({ image: c.toDataURL("image/jpeg", 0.85), w: c.width, h: c.height });
     };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(`${file.name} is not a readable image`)); };
     img.src = url;
   });
 }
+
+function aiChanged() { updateModeHint(); refreshPrompt(); }
 
 function drawRefs() {
   const list = $("#ai-ref-list");
@@ -660,53 +693,138 @@ function drawRefs() {
   aiRefs.forEach((r, i) => {
     const box = document.createElement("div");
     box.className = "ai-ref";
-    box.innerHTML = `<img alt="Reference image ${i + 2}"><span class="muted">Image ${i + 2}</span>
-      <div class="ai-ref-row"><select aria-label="How to use image ${i + 2}">${REF_ROLES.map(([v, t]) =>
+    box.innerHTML = `<img alt="Reference image ${i + 1}">
+      <div class="ai-ref-row"><select aria-label="How to use reference ${i + 1}">${REF_ROLES.map(([v, t]) =>
         `<option value="${v}" ${v === r.role ? "selected" : ""}>${t}</option>`).join("")}</select>
-      <button type="button" aria-label="Remove image ${i + 2}">✕</button></div>`;
+      <button type="button" aria-label="Remove reference ${i + 1}">✕</button></div>`;
     box.querySelector("img").src = r.image;
-    box.querySelector("select").addEventListener("change", (e) => { r.role = e.target.value; });
-    box.querySelector("button").addEventListener("click", () => { aiRefs.splice(i, 1); drawRefs(); });
+    box.querySelector("select").addEventListener("change", (e) => { r.role = e.target.value; aiChanged(); });
+    box.querySelector("button").addEventListener("click", () => { aiRefs.splice(i, 1); drawRefs(); aiChanged(); });
     list.appendChild(box);
   });
-  $(".ai-add").style.display = aiRefs.length >= MAX_REFS ? "none" : "";
+  $(".ai-add").style.display = aiRefs.length >= aiMaxRefs ? "none" : "";
 }
 
 $("#ai-ref-file").addEventListener("change", async (e) => {
   const files = [...e.target.files];
   e.target.value = "";
   for (const f of files) {
-    if (aiRefs.length >= MAX_REFS) { toast(`Up to ${MAX_REFS} reference images.`); break; }
+    if (aiRefs.length >= aiMaxRefs) { toast(`Up to ${aiMaxRefs} reference images.`); break; }
     try {
-      aiRefs.push({ image: await shrinkImage(f), role: aiRefs.length === 0 ? "room" : "style" });
+      const firstRoom = !hasRoom();
+      aiRefs.push({ ...(await shrinkImage(f)), role: firstRoom ? "room" : "style" });
+      // a room photo usually means "show it in my room"
+      if (firstRoom && aiMode() === "repaint") document.querySelector('input[name="ai-mode"][value="room"]').checked = true;
     } catch (err) { toast(err.message); }
   }
   drawRefs();
+  aiChanged();
 });
+
+document.querySelectorAll('input[name="ai-mode"]').forEach((el) => el.addEventListener("change", aiChanged));
+$("#ai-style").addEventListener("input", () => refreshPrompt());
+$("#ai-view").addEventListener("change", aiChanged);
+$("#ai-prompt-box").addEventListener("toggle", () => { if ($("#ai-prompt-box").open) refreshPrompt(0); });
+$("#ai-prompt").addEventListener("input", () => { promptEdited = true; $("#ai-prompt-state").textContent = "edited: sent as written"; });
+$("#ai-prompt-reset").addEventListener("click", () => {
+  promptEdited = false;
+  $("#ai-prompt-state").textContent = "automatic";
+  refreshPrompt(0);
+});
+
+function refreshPrompt(delay = 300) {
+  clearTimeout(promptTimer);
+  promptTimer = setTimeout(async () => {
+    const seq = ++promptSeq;
+    try {
+      const res = await fetch("/api/render/prompt", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ params, style: $("#ai-style").value, roles: aiRefs.map((r) => r.role),
+                               mode: aiMode(), include_view: $("#ai-view").checked }),
+      });
+      const data = await res.json();
+      if (seq !== promptSeq || !res.ok) return;
+      $("#ai-order").textContent = "Images sent, in order: " +
+        data.images.map((w, i) => `${i + 1} = ${ROLE_NAMES[w] || w}`).join(", ") + ".";
+      if (!promptEdited) $("#ai-prompt").value = data.prompt;
+    } catch { /* offline: keep the old text */ }
+  }, delay);
+}
+
+const ratioOf = (r) => { const [a, b] = r.split(":").map(Number); return a / b; };
+function nearestRatio(w, h) {
+  if (!w || !h || !aiOpts.aspect_ratios.length) return undefined;
+  const t = Math.log(w / h);
+  return aiOpts.aspect_ratios.reduce((best, r) =>
+    Math.abs(Math.log(ratioOf(r)) - t) < Math.abs(Math.log(ratioOf(best)) - t) ? r : best);
+}
+
+function numberOrNull(el) { return el.value.trim() === "" ? null : Number(el.value); }
+
+function addResult(data, settings) {
+  const box = document.createElement("div");
+  box.className = "ai-result";
+  const ext = data.image.startsWith("data:image/jpeg") ? "jpg" : "png";
+  box.innerHTML = `<img alt="AI photo-realistic render of the ramp">
+    <div class="ai-row"><a class="btn" download="ramp_render.${ext}">Save image</a>
+      <span class="muted"></span></div>`;
+  box.querySelector("img").src = data.image;
+  box.querySelector("img").addEventListener("click", async () =>
+    window.open(URL.createObjectURL(await (await fetch(data.image)).blob()), "_blank"));
+  box.querySelector("a").href = data.image;
+  box.querySelector("span").textContent = [data.model, settings, data.note].filter(Boolean).join(" · ");
+  $("#ai-out").prepend(box);
+  while ($("#ai-out").children.length > 8) $("#ai-out").lastElementChild.remove();
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
 
 $("#ai-run").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
-  btn.disabled = true;
-  const label = btn.textContent;
-  btn.textContent = "Rendering… (≈20 s)";
-  try {
-    const res = await fetch("/api/render", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ params, image: viewerSnapshot(), style: $("#ai-style").value,
-        references: aiRefs.map(({ image, role }) => ({ image, role })) }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || res.statusText);
-    $("#ai-img").src = data.image;
-    $("#ai-save").href = data.image;
-    $("#ai-out").hidden = false;
-    $("#ai-out").scrollIntoView({ behavior: "smooth", block: "nearest" });
-  } catch (err) {
-    toast(`Render failed: ${err.message}`);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = label;
+  const mode = aiMode();
+  const includeView = $("#ai-view").checked;
+  if (!includeView && !aiRefs.length) { toast("Send the 3D view or add a reference image."); return; }
+  const shot = includeView ? viewerSnapshot() : null;
+  let aspect = $("#ai-aspect").value || null;
+  if (aspect === "auto") {
+    const room = aiRefs.find((r) => r.role === "room");
+    const base = mode === "room" && room ? room : shot || aiRefs[0];
+    aspect = nearestRatio(base.w, base.h) || null;
   }
+  const count = Number($("#ai-count").value) || 1;
+  const seed = numberOrNull($("#ai-seed"));
+  const body = {
+    params, mode, include_view: includeView, image: shot ? shot.image : "",
+    style: $("#ai-style").value,
+    references: aiRefs.map(({ image, role }) => ({ image, role })),
+    prompt: promptEdited ? $("#ai-prompt").value : null,
+    model: $("#ai-model").value.trim() || null,
+    aspect_ratio: aspect, image_size: $("#ai-size").value || null,
+    temperature: numberOrNull($("#ai-temp")), thinking: $("#ai-think").value || null,
+  };
+  const settings = [aspect, body.image_size, body.temperature != null ? `temp ${body.temperature}` : ""].filter(Boolean).join(", ");
+  btn.disabled = true;
+  let done = 0, failed = 0;
+  const status = () => { $("#ai-status").textContent = `Rendering ${count > 1 ? `${done + failed}/${count}` : ""} with ${body.model || "the default model"}… this can take up to a minute.`; };
+  status();
+  // one request per image: each is its own server call, which keeps every response under the size limit
+  await Promise.all(Array.from({ length: count }, async (_, i) => {
+    try {
+      const res = await fetch("/api/render", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, seed: seed == null ? null : seed + i }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || data.detail?.[0]?.msg || res.statusText);
+      done++;
+      addResult(data, settings + (seed == null ? "" : `, seed ${seed + i}`));
+    } catch (err) {
+      failed++;
+      toast(`Render failed: ${err.message}`);
+    }
+    status();
+  }));
+  btn.disabled = false;
+  $("#ai-status").textContent = failed ? `${done} done, ${failed} failed.` : "";
 });
 
 function download(blob, name) {

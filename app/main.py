@@ -29,7 +29,7 @@ app = FastAPI(title="Modular Dog Ramp Configurator")
 @app.get("/api/schema")
 def schema():
     return {"schema": RampParams.model_json_schema(), "defaults": RampParams().model_dump(), "dogs": list(DOGS),
-            "ai_render": ai_render.configured()}
+            "ai_render": ai_render.configured(), "ai_options": ai_render.options()}
 
 
 @app.post("/api/preview")
@@ -75,17 +75,47 @@ class RenderReference(BaseModel):
 
 class RenderRequest(BaseModel):
     params: RampParams
-    image: str                # PNG screenshot of the viewer, base64 or a data: URL
+    image: str = ""           # screenshot of the 3D view (data: URL); empty = don't send it
     style: str = ""           # optional extra direction from the user
     references: list[RenderReference] = []   # optional reference photos (room, style, material, other)
+    mode: str = "repaint"     # repaint | room | generate
+    prompt: str | None = None  # the user's own full prompt; empty = build it
+    include_view: bool = True
+    model: str | None = None
+    aspect_ratio: str | None = None
+    image_size: str | None = None
+    temperature: float | None = None
+    seed: int | None = None
+    thinking: str | None = None
+
+
+class PromptRequest(BaseModel):
+    params: RampParams
+    style: str = ""
+    roles: list[str] = []
+    mode: str = "repaint"
+    include_view: bool = True
+
+
+@app.post("/api/render/prompt")
+def render_prompt(req: PromptRequest):
+    """The prompt the render would send, and what each image is, so the user can read and edit it."""
+    roles = [r if r in ai_render.ROLE_TEXT else "other" for r in req.roles]
+    mode = req.mode if req.mode in ai_render.MODES else "repaint"
+    if mode == "room" and "room" not in roles:
+        mode = "generate"
+    return {"prompt": ai_render.build_prompt(req.params, req.style, roles, mode, req.include_view),
+            "images": ai_render.image_order(mode, req.include_view, roles), "mode": mode}
 
 
 @app.post("/api/render")
 def render_photo(req: RenderRequest):
-    """Photo-realistic render of the current view with Gemini (needs GEMINI_API_KEY on the server)."""
+    """Photo-realistic picture of the ramp with Gemini (needs GEMINI_API_KEY on the server)."""
     try:
-        return ai_render.render(req.image, req.params, req.style,
-                                [r.model_dump() for r in req.references])
+        return ai_render.render(req.params, req.image, req.style, [r.model_dump() for r in req.references],
+                                model=req.model, mode=req.mode, prompt=req.prompt, include_view=req.include_view,
+                                aspect_ratio=req.aspect_ratio, image_size=req.image_size,
+                                temperature=req.temperature, seed=req.seed, thinking=req.thinking)
     except ai_render.RenderError as e:
         return JSONResponse(status_code=e.status, content={"error": e.message})
 

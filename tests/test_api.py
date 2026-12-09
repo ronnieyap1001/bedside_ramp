@@ -65,73 +65,121 @@ def test_render_needs_api_key(monkeypatch):
     assert r.status_code == 503 and "GEMINI_API_KEY" in r.json()["error"]
 
 
-def test_render_calls_gemini(monkeypatch):
+def _fake_gemini(monkeypatch, seen, reply_data=PNG_1PX, mime="image/png"):
     import io
     import json
 
     from ramp import ai_render
 
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setenv("Google_Gemini", "test-key")
-    seen = {}
-
     def fake_urlopen(req, timeout):
         seen["url"], seen["key"] = req.full_url, req.get_header("X-goog-api-key")
         seen["body"] = json.loads(req.data)
         reply = {"candidates": [{"content": {"parts": [{"text": "here"},
-                                                       {"inlineData": {"mimeType": "image/png", "data": PNG_1PX}}]}}]}
+                                                       {"inlineData": {"mimeType": mime, "data": reply_data}}]}}]}
         return io.BytesIO(json.dumps(reply).encode())
 
     monkeypatch.setattr(ai_render.urllib.request, "urlopen", fake_urlopen)
+
+
+def test_render_calls_gemini(monkeypatch):
+    from ramp import ai_render
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_IMAGE_MODEL", raising=False)
+    monkeypatch.setenv("Google_Gemini", "test-key")
+    seen = {}
+    _fake_gemini(monkeypatch, seen)
     r = client.post("/api/render", json={"params": {"species": "Paulownia"}, "image": "data:image/png;base64," + PNG_1PX,
                                          "style": "evening light"})
     assert r.status_code == 200, r.text
     assert r.json()["image"] == "data:image/png;base64," + PNG_1PX
     assert seen["key"] == "test-key" and ai_render.DEFAULT_MODEL in seen["url"]
     parts = seen["body"]["contents"][0]["parts"]
-    assert parts[1]["inline_data"]["data"] == PNG_1PX
+    assert parts[0]["inline_data"]["data"] == PNG_1PX
     prompt = parts[-1]["text"]
     assert "Paulownia" in prompt and "evening light" in prompt
     # the user's direction comes before the defaults and is marked as overriding them
-    assert prompt.index("evening light") < prompt.index("SCENE DEFAULTS")
-    assert "overrides every scene default" in prompt
+    assert prompt.index("evening light") < prompt.index("DEFAULTS")
+    assert "overrides every default" in prompt
+    assert "imageConfig" not in seen["body"]["generationConfig"]
 
 
-def test_render_sends_reference_images(monkeypatch):
-    import io
-    import json
-
-    from ramp import ai_render
-
+def test_render_room_mode_puts_room_photo_first(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     seen = {}
-
-    def fake_urlopen(req, timeout):
-        seen["body"] = json.loads(req.data)
-        reply = {"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": PNG_1PX}}]}}]}
-        return io.BytesIO(json.dumps(reply).encode())
-
-    monkeypatch.setattr(ai_render.urllib.request, "urlopen", fake_urlopen)
-    refs = [{"image": "data:image/jpeg;base64," + PNG_1PX, "role": "room"},
-            {"image": "data:image/png;base64," + PNG_1PX, "role": "nonsense"}]
-    r = client.post("/api/render", json={"params": {}, "image": "data:image/jpeg;base64," + PNG_1PX,
-                                         "style": "with a dachshund", "references": refs})
+    _fake_gemini(monkeypatch, seen)
+    refs = [{"image": "data:image/webp;base64," + PNG_1PX, "role": "style"},
+            {"image": "data:image/jpeg;base64," + PNG_1PX, "role": "room"}]
+    r = client.post("/api/render", json={"params": {}, "image": "data:image/png;base64," + PNG_1PX, "mode": "room",
+                                         "references": refs})
     assert r.status_code == 200, r.text
     parts = seen["body"]["contents"][0]["parts"]
-    images = [p["inline_data"] for p in parts if "inline_data" in p]
-    assert [i["mime_type"] for i in images] == ["image/jpeg", "image/jpeg", "image/png"]
+    assert [p["inline_data"]["mime_type"] for p in parts[:-1]] == ["image/jpeg", "image/png", "image/webp"]
     prompt = parts[-1]["text"]
-    assert "Image 2: ROOM reference" in prompt and "Image 3: GENERAL reference" in prompt
-    assert "light wooden floor" not in prompt        # a room photo replaces the default bedroom
+    assert prompt.startswith("TASK: Edit image 1") and "Image 2: a 3D CAD preview" in prompt
+    assert "Image 3: a style reference" in prompt
 
 
-def test_render_rejects_too_many_references(monkeypatch):
+def test_render_settings_and_custom_prompt(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    refs = [{"image": PNG_1PX, "role": "style"}] * 4
+    seen = {}
+    _fake_gemini(monkeypatch, seen)
+    r = client.post("/api/render", json={
+        "params": {}, "image": PNG_1PX, "include_view": False, "mode": "generate", "prompt": "my own prompt",
+        "references": [{"image": PNG_1PX, "role": "room"}], "model": "gemini-3.1-flash-image",
+        "aspect_ratio": "16:9", "image_size": "2K", "temperature": 0.7, "seed": 42, "thinking": "high"})
+    assert r.status_code == 200, r.text
+    assert "gemini-3.1-flash-image:generateContent" in seen["url"]
+    assert r.json()["model"] == "gemini-3.1-flash-image"
+    parts = seen["body"]["contents"][0]["parts"]
+    assert len(parts) == 2 and parts[-1]["text"] == "my own prompt"     # view left out, prompt as written
+    cfg = seen["body"]["generationConfig"]
+    assert cfg["imageConfig"] == {"aspectRatio": "16:9", "imageSize": "2K"}
+    assert cfg["temperature"] == 0.7 and cfg["seed"] == 42 and cfg["thinkingConfig"] == {"thinkingLevel": "high"}
+    for bad in ({"model": "../x"}, {"aspect_ratio": "7:3"}, {"image_size": "8K"}):
+        r = client.post("/api/render", json={"params": {}, "image": PNG_1PX, **bad})
+        assert r.status_code == 400, bad
+
+
+def test_render_prompt_endpoint():
+    r = client.post("/api/render/prompt", json={"params": {}, "style": "rainy evening", "roles": ["room", "material"],
+                                                "mode": "generate"})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["images"] == ["view", "room", "material"] and "rainy evening" in d["prompt"]
+    assert "brand-new" in d["prompt"] and "wooden floor, a rug" not in d["prompt"]   # room photo replaces default
+    # room mode without a room photo falls back to a new photo
+    d = client.post("/api/render/prompt", json={"params": {}, "mode": "room"}).json()
+    assert d["mode"] == "generate"
+    assert client.get("/api/schema").json()["ai_options"]["aspect_ratios"]
+
+
+def test_render_rejects_bad_inputs(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    refs = [{"image": PNG_1PX, "role": "style"}] * 5
     r = client.post("/api/render", json={"params": {}, "image": PNG_1PX, "references": refs})
-    assert r.status_code == 400 and "at most 3" in r.json()["error"]
+    assert r.status_code == 400 and "at most 4" in r.json()["error"]
     r = client.post("/api/render", json={"params": {}, "image": "data:image/gif;base64," + PNG_1PX})
     assert r.status_code == 400
+    r = client.post("/api/render", json={"params": {}, "image": "", "include_view": True})
+    assert r.status_code == 400
+
+
+def test_big_results_are_reencoded(monkeypatch):
+    import base64
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    from ramp import ai_render
+    monkeypatch.setattr(ai_render, "MAX_REPLY_B64", 20_000)
+    buf = io.BytesIO()
+    Image.fromarray((np.random.rand(200, 200, 3) * 255).astype("uint8")).save(buf, "PNG")
+    big = base64.b64encode(buf.getvalue()).decode()
+    out = ai_render.parse_response({"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/png",
+                                                                                          "data": big}}]}}]})
+    assert out["image"].startswith("data:image/jpeg;base64,") and len(out["image"]) < len(big)
 
 
 def test_render_reports_no_image():
@@ -140,3 +188,28 @@ def test_render_reports_no_image():
     from ramp import ai_render
     with pytest.raises(ai_render.RenderError):
         ai_render.parse_response({"promptFeedback": {"blockReason": "SAFETY"}})
+
+
+def test_image_config_retries_in_new_shape(monkeypatch):
+    """If the API rejects generationConfig.imageConfig, the call is retried with responseFormat.image."""
+    import io
+    import json
+    import urllib.error
+
+    from ramp import ai_render
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    calls = []
+
+    def fake_urlopen(req, timeout):
+        body = json.loads(req.data)
+        calls.append(body["generationConfig"])
+        if "imageConfig" in body["generationConfig"]:
+            err = json.dumps({"error": {"message": 'Unknown name "imageConfig" at generation_config'}}).encode()
+            raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(err))
+        reply = {"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": PNG_1PX}}]}}]}
+        return io.BytesIO(json.dumps(reply).encode())
+
+    monkeypatch.setattr(ai_render.urllib.request, "urlopen", fake_urlopen)
+    r = client.post("/api/render", json={"params": {}, "image": PNG_1PX, "aspect_ratio": "4:3"})
+    assert r.status_code == 200, r.text
+    assert calls[1]["responseFormat"] == {"image": {"aspectRatio": "4:3"}}
