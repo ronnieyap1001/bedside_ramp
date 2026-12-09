@@ -89,8 +89,49 @@ def test_render_calls_gemini(monkeypatch):
     assert r.json()["image"] == "data:image/png;base64," + PNG_1PX
     assert seen["key"] == "test-key" and ai_render.DEFAULT_MODEL in seen["url"]
     parts = seen["body"]["contents"][0]["parts"]
-    assert "Paulownia" in parts[0]["text"] and "evening light" in parts[0]["text"]
     assert parts[1]["inline_data"]["data"] == PNG_1PX
+    prompt = parts[-1]["text"]
+    assert "Paulownia" in prompt and "evening light" in prompt
+    # the user's direction comes before the defaults and is marked as overriding them
+    assert prompt.index("evening light") < prompt.index("SCENE DEFAULTS")
+    assert "overrides every scene default" in prompt
+
+
+def test_render_sends_reference_images(monkeypatch):
+    import io
+    import json
+
+    from ramp import ai_render
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    seen = {}
+
+    def fake_urlopen(req, timeout):
+        seen["body"] = json.loads(req.data)
+        reply = {"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": PNG_1PX}}]}}]}
+        return io.BytesIO(json.dumps(reply).encode())
+
+    monkeypatch.setattr(ai_render.urllib.request, "urlopen", fake_urlopen)
+    refs = [{"image": "data:image/jpeg;base64," + PNG_1PX, "role": "room"},
+            {"image": "data:image/png;base64," + PNG_1PX, "role": "nonsense"}]
+    r = client.post("/api/render", json={"params": {}, "image": "data:image/jpeg;base64," + PNG_1PX,
+                                         "style": "with a dachshund", "references": refs})
+    assert r.status_code == 200, r.text
+    parts = seen["body"]["contents"][0]["parts"]
+    images = [p["inline_data"] for p in parts if "inline_data" in p]
+    assert [i["mime_type"] for i in images] == ["image/jpeg", "image/jpeg", "image/png"]
+    prompt = parts[-1]["text"]
+    assert "Image 2: ROOM reference" in prompt and "Image 3: GENERAL reference" in prompt
+    assert "light wooden floor" not in prompt        # a room photo replaces the default bedroom
+
+
+def test_render_rejects_too_many_references(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    refs = [{"image": PNG_1PX, "role": "style"}] * 4
+    r = client.post("/api/render", json={"params": {}, "image": PNG_1PX, "references": refs})
+    assert r.status_code == 400 and "at most 3" in r.json()["error"]
+    r = client.post("/api/render", json={"params": {}, "image": "data:image/gif;base64," + PNG_1PX})
+    assert r.status_code == 400
 
 
 def test_render_reports_no_image():

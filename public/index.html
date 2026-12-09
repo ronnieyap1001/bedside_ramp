@@ -86,8 +86,17 @@
           <h2>Photo-real render (AI)</h2>
           <span class="muted" id="ai-note">Google Gemini repaints the current 3D view as a photo. Set up the view first.</span>
         </div>
+        <label class="ai-dir">Extra direction (optional, takes priority over the default bedroom scene)
+          <textarea id="ai-style" rows="2" maxlength="600" placeholder="e.g. evening lamp light, dark oak floor, a sleepy dachshund walking up the ramp, use the room in image 2"></textarea></label>
+        <div class="ai-refs">
+          <div class="ai-refs-head">
+            <span>Reference images (optional, up to 3)</span>
+            <label class="btn ai-add">Add image<input id="ai-ref-file" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></label>
+          </div>
+          <div id="ai-ref-list" class="ai-ref-list"></div>
+          <p class="muted ai-ref-hint">Room: render the ramp in that room. Style: copy the light and mood. Material: copy the wood or fabric look. Images are shrunk in your browser before sending and are not stored.</p>
+        </div>
         <div class="calc-inputs">
-          <label class="grow">Extra direction (optional) <input id="ai-style" type="text" maxlength="300" placeholder="e.g. evening light, dark oak floor"></label>
           <button id="ai-run" class="btn primary" type="button">Render photo</button>
         </div>
         <div id="ai-out" class="ai-out" hidden>

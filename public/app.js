@@ -625,8 +625,64 @@ function viewerSnapshot(maxSide = 1536) {
   ctx.drawImage(src, 0, 0, c.width, c.height);
   helpers.visible = true;
   paintUnits();
-  return c.toDataURL("image/png");
+  return c.toDataURL("image/jpeg", 0.92);   // JPEG keeps the request well under Vercel's 4.5 MB body limit
 }
+
+// Reference photos: shrunk in the browser (longest side 1024 px, JPEG) so the request stays small.
+const MAX_REFS = 3;
+const REF_ROLES = [["room", "Room"], ["style", "Style / light"], ["material", "Material"], ["other", "Other"]];
+let aiRefs = [];   // { image: dataURL, role }
+
+function shrinkImage(file, maxSide = 1024) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.naturalWidth * k));
+      c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(`${file.name} is not a readable image`)); };
+    img.src = url;
+  });
+}
+
+function drawRefs() {
+  const list = $("#ai-ref-list");
+  list.innerHTML = "";
+  aiRefs.forEach((r, i) => {
+    const box = document.createElement("div");
+    box.className = "ai-ref";
+    box.innerHTML = `<img alt="Reference image ${i + 2}"><span class="muted">Image ${i + 2}</span>
+      <div class="ai-ref-row"><select aria-label="How to use image ${i + 2}">${REF_ROLES.map(([v, t]) =>
+        `<option value="${v}" ${v === r.role ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <button type="button" aria-label="Remove image ${i + 2}">✕</button></div>`;
+    box.querySelector("img").src = r.image;
+    box.querySelector("select").addEventListener("change", (e) => { r.role = e.target.value; });
+    box.querySelector("button").addEventListener("click", () => { aiRefs.splice(i, 1); drawRefs(); });
+    list.appendChild(box);
+  });
+  $(".ai-add").style.display = aiRefs.length >= MAX_REFS ? "none" : "";
+}
+
+$("#ai-ref-file").addEventListener("change", async (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  for (const f of files) {
+    if (aiRefs.length >= MAX_REFS) { toast(`Up to ${MAX_REFS} reference images.`); break; }
+    try {
+      aiRefs.push({ image: await shrinkImage(f), role: aiRefs.length === 0 ? "room" : "style" });
+    } catch (err) { toast(err.message); }
+  }
+  drawRefs();
+});
 
 $("#ai-run").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
@@ -636,7 +692,8 @@ $("#ai-run").addEventListener("click", async (e) => {
   try {
     const res = await fetch("/api/render", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ params, image: viewerSnapshot(), style: $("#ai-style").value }),
+      body: JSON.stringify({ params, image: viewerSnapshot(), style: $("#ai-style").value,
+        references: aiRefs.map(({ image, role }) => ({ image, role })) }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || res.statusText);

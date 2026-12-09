@@ -123,3 +123,18 @@ td.ops { color: var(--muted); min-width: 220px; }
 .ai-out img { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
 .ai-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; font-size: 12.5px; }
 a.btn { text-decoration: none; display: inline-block; }
+.ai-dir { display: grid; gap: 3px; font-size: 12.5px; margin-bottom: 10px; }
+.ai-dir textarea { font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--ink); resize: vertical; width: 100%; box-sizing: border-box; }
+.ai-refs { margin-bottom: 10px; font-size: 12.5px; }
+.ai-refs-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.ai-add { cursor: pointer; font-size: 12.5px; }
+.ai-ref-list { display: flex; flex-wrap: wrap; gap: 10px; }
+.ai-ref { display: grid; gap: 4px; width: 132px; }
+.ai-ref img { width: 132px; height: 92px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+.ai-ref-row { display: flex; gap: 4px; }
+.ai-ref select { flex: 1; font: inherit; font-size: 12px; padding: 3px 4px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--ink); min-width: 0; }
+.ai-ref button { font: inherit; font-size: 12px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--ink); cursor: pointer; }
+.ai-ref-hint { margin: 6px 0 0; }
