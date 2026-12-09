@@ -44,48 +44,121 @@ def _color_name(hex_color: str) -> str:
     return f"colour {hex_color}"
 
 
-def build_prompt(p: RampParams, style: str = "") -> str:
-    tread = (f"covered with grey anti-slip ribbed needle-punch carpet on the slopes and landings"
-             if p.tread == "carpet" else "with bare sanded wood walking surfaces")
-    bed = ""
+MAX_DIRECTION = 600
+MAX_REFERENCES = 3
+MAX_TOTAL_BYTES = 3_200_000      # all images together; Vercel caps a request body at 4.5 MB (base64 adds 1/3)
+IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp")
+
+# What each kind of reference photo is for. The prompt names every image by number, so the user can also
+# refer to "image 2" in the direction text.
+REFERENCE_ROLES = {
+    "room": ("ROOM reference: use this room as the setting. Match its floor, walls, furniture, colours and "
+             "light, as if the ramp had been photographed in this room. Ignore the camera angle of this photo."),
+    "style": ("STYLE reference: match the photographic look of this image (lighting, mood, colour grading, "
+              "contrast, depth of field). Do not copy its contents."),
+    "material": ("MATERIAL reference: make the ramp's wood and fabric look like the materials shown here "
+                 "(colour, grain, sheen, texture). Do not change the ramp's shape."),
+    "other": "GENERAL reference: use it as the direction text says; otherwise take loose inspiration from it.",
+}
+
+
+def _scene_defaults(p: RampParams, has_room_ref: bool) -> list[str]:
+    out = []
     if p.show_bed:
-        bed = (f" The bed next to it has a wooden frame and headboard in {_color_name(p.bed_frame_color)} and "
-               f"bedding in {_color_name(p.bed_linen_color)}; make it a real, softly made bed with a mattress, "
-               f"duvet and pillows.")
-    return (
-        "Turn this 3D CAD preview into a realistic interior photograph. Keep the camera angle, framing, and the "
-        "exact shape, size, position and number of every object; do not add, remove, move or resize anything "
-        "on the ramp. "
-        f"The object is a modular wooden dog ramp made of solid {p.species} boards, finished with "
-        f"{p.finish.lower()}, {tread}. It is made of separate blocks standing on small rubber feet; keep the "
-        f"hand-hold slots and side openings as they are.{bed} "
-        "Place it in a bright, tidy bedroom with a light wooden floor, a plain wall, soft natural daylight from a "
-        "window, gentle shadows and a shallow depth of field. Photographic, 35 mm lens, no text, no people, "
-        "no animals, no CAD grid lines."
-        + (f" Extra direction: {style.strip()[:300]}" if style and style.strip() else "")
-    )
+        out.append(f"The bed has a wooden frame and headboard in {_color_name(p.bed_frame_color)} and bedding "
+                   f"in {_color_name(p.bed_linen_color)}; make it a real, softly made bed with a mattress, "
+                   "duvet and pillows.")
+    if not has_room_ref:
+        out.append("A bright, tidy bedroom with a light wooden floor and a plain wall.")
+    out.append("Soft natural daylight from a window, gentle shadows, shallow depth of field, 35 mm lens.")
+    out.append("No people and no animals in the picture.")
+    return out
 
 
-def render(image_png_b64: str, p: RampParams, style: str = "", timeout: float = 120) -> dict:
+def build_prompt(p: RampParams, style: str = "", roles: list[str] | None = None) -> str:
+    """The instruction text. The user's direction is put first and marked as overriding every scene default;
+    only the ramp's geometry is fixed. (Before, the direction was a short tail after a long list of fixed
+    scene rules such as 'bright bedroom, light wooden floor, no animals', so the model mostly ignored it.)"""
+    roles = roles or []
+    direction = (style or "").strip()[:MAX_DIRECTION]
+    tread = ("grey anti-slip ribbed needle-punch carpet on the slopes and landings"
+             if p.tread == "carpet" else "bare sanded wood walking surfaces")
+    ramp = (f"The product is a modular wooden dog ramp made of solid {p.species} boards, finished with "
+            f"{p.finish.lower()}, with {tread}. It is made of separate blocks standing on small rubber feet, "
+            "with hand-hold slots and side openings.")
+    lines = ["TASK: Turn image 1 (a 3D CAD preview) into a realistic, high-quality interior photograph."]
+    if direction:
+        lines += ["",
+                  "USER DIRECTION (highest priority: follow it exactly and visibly; it overrides every scene "
+                  "default below, including the room, floor, walls, lighting, time of day, bed, props, "
+                  "people and animals):",
+                  direction]
+    if roles:
+        lines += ["", "REFERENCE IMAGES (images 2 onward) and how to use each:"]
+        lines += [f"- Image {i + 2}: {REFERENCE_ROLES.get(r, REFERENCE_ROLES['other'])}" for i, r in enumerate(roles)]
+    lines += ["",
+              "FIXED, never change: the camera angle and framing of image 1, and the ramp itself: its exact "
+              "shape, size, position, proportions and the number and arrangement of its blocks, slopes, "
+              "landings, slots and openings. Do not add, remove, move or resize any part of the ramp. "
+              "Everything around the ramp may change as directed. No text, labels, watermarks or CAD grid lines.",
+              ramp,
+              "",
+              "SCENE DEFAULTS (use only where the user direction and reference images do not say otherwise):"]
+    lines += [f"- {d}" for d in _scene_defaults(p, "room" in roles)]
+    if direction:
+        lines += ["", f"Reminder, the user's direction comes first: {direction}"]
+    return "\n".join(lines)
+
+
+def _decode(image_b64: str, what: str) -> tuple[str, str, int]:
+    """Returns (mime, base64 data, decoded size) for a data: URL or bare base64 PNG."""
+    mime = "image/png"
+    data = image_b64
+    if image_b64.startswith("data:"):
+        head, _, data = image_b64.partition(",")
+        mime = head[5:].split(";")[0] or "image/png"
+    if mime not in IMAGE_TYPES:
+        raise RenderError(400, f"The {what} must be a PNG, JPEG or WebP image.")
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:
+        raise RenderError(400, f"The {what} could not be read.")
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise RenderError(413, f"The {what} is too large.")
+    return mime, data, len(raw)
+
+
+def build_body(image_b64: str, p: RampParams, style: str = "", references: list[dict] | None = None) -> dict:
+    references = list(references or [])
+    if len(references) > MAX_REFERENCES:
+        raise RenderError(400, f"Use at most {MAX_REFERENCES} reference images.")
+    mime, data, total = _decode(image_b64, "screenshot")
+    # each image is introduced by a short label so the model knows which is which
+    parts = [{"text": "Image 1: the 3D CAD preview of the ramp (the geometry to keep)."},
+             {"inline_data": {"mime_type": mime, "data": data}}]
+    roles = []
+    for i, ref in enumerate(references):
+        role = ref.get("role") if ref.get("role") in REFERENCE_ROLES else "other"
+        rmime, rdata, size = _decode(str(ref.get("image", "")), f"reference image {i + 1}")
+        total += size
+        roles.append(role)
+        parts += [{"text": f"Image {i + 2}: {role} reference photo."},
+                  {"inline_data": {"mime_type": rmime, "data": rdata}}]
+    if total > MAX_TOTAL_BYTES:
+        raise RenderError(413, "The images are too large together; use fewer or smaller reference images.")
+    parts.append({"text": build_prompt(p, style, roles)})
+    return {"contents": [{"parts": parts}],
+            "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}}
+
+
+def render(image_png_b64: str, p: RampParams, style: str = "", references: list[dict] | None = None,
+           timeout: float = 120) -> dict:
     key = api_key()
     if not key:
         raise RenderError(503, "AI rendering is not set up yet: add a GEMINI_API_KEY environment variable in "
                                "Vercel (Project → Settings → Environment Variables) and redeploy.")
-    data = image_png_b64.split(",", 1)[1] if image_png_b64.startswith("data:") else image_png_b64
-    try:
-        raw = base64.b64decode(data, validate=True)
-    except ValueError:
-        raise RenderError(400, "The screenshot could not be read.")
-    if len(raw) > MAX_IMAGE_BYTES:
-        raise RenderError(413, "The screenshot is too large.")
+    body = build_body(image_png_b64, p, style, references)
     model = os.environ.get("GEMINI_IMAGE_MODEL", DEFAULT_MODEL)
-    body = {
-        "contents": [{"parts": [
-            {"text": build_prompt(p, style)},
-            {"inline_data": {"mime_type": "image/png", "data": data}},
-        ]}],
-        "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
-    }
     req = urllib.request.Request(ENDPOINT.format(model=model), data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "x-goog-api-key": key})
     try:

@@ -68,17 +68,24 @@ def suggest_sizes(req: SuggestRequest):
     return suggest(req.params, req.dog, req.max_slope)
 
 
+class RenderReference(BaseModel):
+    image: str                # data: URL (PNG, JPEG or WebP), resized in the browser
+    role: str = "other"       # room | style | material | other
+
+
 class RenderRequest(BaseModel):
     params: RampParams
     image: str                # PNG screenshot of the viewer, base64 or a data: URL
     style: str = ""           # optional extra direction from the user
+    references: list[RenderReference] = []   # optional reference photos (room, style, material, other)
 
 
 @app.post("/api/render")
 def render_photo(req: RenderRequest):
     """Photo-realistic render of the current view with Gemini (needs GEMINI_API_KEY on the server)."""
     try:
-        return ai_render.render(req.image, req.params, req.style)
+        return ai_render.render(req.image, req.params, req.style,
+                                [r.model_dump() for r in req.references])
     except ai_render.RenderError as e:
         return JSONResponse(status_code=e.status, content={"error": e.message})
 
