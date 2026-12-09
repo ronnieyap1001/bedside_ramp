@@ -32,15 +32,26 @@ def test_preview_rejects_out_of_range_thickness():
 
 
 def test_suggest_endpoint_and_bed_in_preview():
-    r = client.post("/api/suggest", json={"params": {"bed_height": 550, "layout": "L",
-                                                     "front_length": 1000, "front_flat": 400}, "dog": "small (under 10 kg)"})
+    r = client.post("/api/suggest", json={"params": {"bed_height": 550, "front_length": 1000, "front_flat": 400},
+                                          "dog": "small (under 10 kg)"})
     assert r.status_code == 200
     data = r.json()
-    assert data["params"]["front_flat"] >= data["params"]["width"] and data["notes"]
+    assert data["params"]["height"] < 550 and data["notes"]
     prev = client.post("/api/preview", json={"show_bed": True}).json()
-    assert any(m["material"] == "bed" for m in prev["meshes"])
+    assert prev["bed"] and all(m["material"] == "bed" for m in prev["bed"])
+    assert not any(m["material"] == "bed" for m in prev["meshes"])
     assert any(m["material"] == "screw" for m in prev["meshes"])
     assert prev["fasteners"]
+    g = prev["grid"]
+    assert g["step"] == 50 and set(g["units"]) == {"A", "BC"} and g["placement"] == g["default"]
+    assert {m["block"] for m in prev["meshes"]} == {"A", "B", "C"}
+
+
+def test_moving_blocks_does_not_change_the_preview_parts():
+    a = client.post("/api/preview", json={}).json()
+    b = client.post("/api/preview", json={"placement": {"A": [-2000, -800, 90]}}).json()
+    assert a["config_id"] == b["config_id"] and a["meshes"] == b["meshes"]
+    assert b["grid"]["placement"]["A"] == [-2000, -800, 90]
 
 
 PNG_1PX = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")

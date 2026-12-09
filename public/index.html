@@ -20,7 +20,7 @@
       <span class="logo" aria-hidden="true">▲</span>
       <div>
         <h1>Modular Dog Ramp Configurator</h1>
-        <p class="sub">3 light wooden blocks beside your bed. Size it with the calculator, check it next to the bed, export drawings, CNC files and BOM.</p>
+        <p class="sub">3 light wooden blocks beside your bed. Size it with the calculator, place the blocks on the grid next to the bed, export drawings, CNC files and BOM.</p>
       </div>
     </div>
     <div class="actions">
@@ -47,6 +47,23 @@
           <button id="view-plan" class="chip" type="button">Plan</button>
         </div>
         <div id="busy" class="busy" hidden>Updating…</div>
+        <div class="grid-tools" id="grid-tools" aria-label="Move the blocks on the grid">
+          <div class="grid-row">
+            <span class="grid-label">Move</span>
+            <button class="chip" type="button" data-unit="A" aria-pressed="false">A</button>
+            <button class="chip" type="button" data-unit="BC" aria-pressed="false">B + C</button>
+            <span class="pad">
+              <button class="chip sq" type="button" data-move="-1,0" title="Left (←)" aria-label="Move left">←</button>
+              <button class="chip sq" type="button" data-move="0,1" title="Away (↑)" aria-label="Move away">↑</button>
+              <button class="chip sq" type="button" data-move="0,-1" title="Towards you (↓)" aria-label="Move towards you">↓</button>
+              <button class="chip sq" type="button" data-move="1,0" title="Right (→)" aria-label="Move right">→</button>
+            </span>
+            <button class="chip sq" type="button" data-turn="1" title="Turn 90° left (Q)" aria-label="Turn left">⟲</button>
+            <button class="chip sq" type="button" data-turn="-1" title="Turn 90° right (E)" aria-label="Turn right">⟳</button>
+            <button class="chip" type="button" id="place-reset" title="Straight, end-on to the bed">Reset</button>
+          </div>
+          <div id="grid-status" class="grid-status">Click a block (or A / B + C), then drag it or use the arrow keys. Q / E turn it 90°. Steps of 50 mm; Shift = 250 mm.</div>
+        </div>
       </div>
 
       <div class="kpis" id="kpis"></div>
@@ -54,7 +71,7 @@
       <div class="card" id="calc">
         <div class="card-head">
           <h2>Size calculator</h2>
-          <span class="muted">Uses the bed and arrangement settings on the left</span>
+          <span class="muted">Uses the bed settings on the left</span>
         </div>
         <div class="calc-inputs">
           <label>Dog <select id="calc-dog"></select></label>
@@ -62,7 +79,7 @@
           <button id="calc-run" class="btn" type="button">Suggest sizes</button>
           <button id="calc-apply" class="btn primary" type="button" disabled>Apply to the ramp</button>
         </div>
-        <div id="calc-out" class="calc-out muted">Set the mattress height, bed length and arrangement on the left, pick the dog's size, then press Suggest sizes.</div>
+        <div id="calc-out" class="calc-out muted">Set the mattress height and bed size on the left, pick the dog's size, then press Suggest sizes.</div>
       </div>
       <div class="card" id="ai">
         <div class="card-head">

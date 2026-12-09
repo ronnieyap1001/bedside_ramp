@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -204,5 +205,6 @@ def write_xlsx(bom: Bom, path: Path, design: Design) -> None:
         cell.font = Font(bold=True)
     fields = type(p).model_fields
     for k, v in p.model_dump().items():
-        prm.append([k, v, fields[k].description or ""])
+        prm.append([k, v if v is None or isinstance(v, (str, int, float, bool)) else json.dumps(v),
+                    fields[k].description or ""])
     wb.save(path)

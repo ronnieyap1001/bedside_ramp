@@ -422,13 +422,10 @@ def _carpet_piece(d: Derived, w: Wedge, y0: float, y1: float, o3, explode, code)
 
 def wedge_block(p: RampParams, d: Derived, code: str, name: str, origin: tuple[float, float], w: Wedge,
                 explode: tuple[float, float, float], *, recesses: list[tuple[float, float]] = (),
-                bevel_back: bool = False, stopper_gap: float = 0.0, no_rail: tuple[str, float] | None = None,
-                material: str) -> tuple[list[Panel], list[SolidPart], dict]:
+                bevel_back: bool = False, stopper_gap: float = 0.0, material: str) -> tuple[list[Panel], list[SolidPart], dict]:
     """One wedge cabinet: 2 sides, slope board, top flat (unless triangle), back, bottom.
     stopper_gap > 0: the bottom stops short of the back panel and the back panel runs down to the underside,
-    leaving a slot for the stopper cleat on the block below.
-    no_rail = (hand, x_end): that side panel stops level with the slope from the toe to x_end (L arrangement:
-    the dog steps across from A's landing onto C there)."""
+    leaving a slot for the stopper cleat on the block below."""
     ts, td, tp, W, ins = d.ts, d.td, d.tp, p.width, d.insert
     L, h = w.length, w.height
     A = w.angle_rad
@@ -467,14 +464,6 @@ def wedge_block(p: RampParams, d: Derived, code: str, name: str, origin: tuple[f
         x_c = (h + lip - NOSE - lip_v) / tA
         profile = [(0.0, 0.0), (L, 0.0), (L, h + lip), (x_c, h + lip), (0.0, NOSE + lip_v)]
     profile = ccw(profile)
-    # L arrangement: no rail on C's side next to A's landing, so the dog can step across onto the slope
-    profiles = {}
-    if no_rail:
-        hand, xe = no_rail
-        xe = min(xe, x_a - 1.0)
-        top = [(L, h + lip_v)] if w.triangle else [(L, h + lip), ((h + lip - NOSE - lip_v) / tA, h + lip)]
-        profiles[hand] = ccw([(0.0, 0.0), (L, 0.0)] + top + [(xe, NOSE + lip_v + tA * xe), (xe, NOSE + tA * xe),
-                                                           (0.0, NOSE)])
 
     hp = [((0.0, -1.0), -tp), ((1.0, 0.0), L - tp), (m, c_bot)]
     if not w.triangle:
@@ -506,12 +495,7 @@ def wedge_block(p: RampParams, d: Derived, code: str, name: str, origin: tuple[f
             "opening": opening, "handholes": handholes}
     footprints = [(f"{code}2", "Slope board", deck, td), (f"{code}4", "Back panel", back, tp),
                   (f"{code}5", "Bottom", bottom, tp)] + ([(f"{code}3", "Top flat", top_flat, td)] if top_flat else [])
-    side_notes = {}
-    if no_rail:
-        side_notes[no_rail[0]] = [f"No rail over the first {no_rail[1]:.0f} mm of the slope (L arrangement): "
-                                  f"the dog steps across from A's landing here."]
-    sp, scr, sched = _side_panels(p, d, code, origin, profile, footprints, opening, 0.45 * W, material, handholes,
-                                  profiles, None, side_notes)
+    sp, scr, sched = _side_panels(p, d, code, origin, profile, footprints, opening, 0.45 * W, material, handholes)
     panels += sp
     trims += scr
     info["fasteners"] = sched
@@ -560,11 +544,8 @@ def wedge_block(p: RampParams, d: Derived, code: str, name: str, origin: tuple[f
 
 def box_block(p: RampParams, d: Derived, code: str, name: str, origin: tuple[float, float], L: float, h: float,
               explode: tuple[float, float, float], *, recesses: list[tuple[float, float]] = (),
-              side_recesses: tuple[str, list[tuple[float, float]]] | None = None,
               material: str) -> tuple[list[Panel], list[SolidPart], dict]:
-    """The rear box cabinet: 2 sides, lid, bottom, front (hook-plate recesses), back; hand-holds front and rear.
-    side_recesses = (hand, [(x, z)]): L arrangement, A's back stands against that side panel, which takes the
-    hook plates (and no cabinet opening)."""
+    """The rear box cabinet: 2 sides, lid, bottom, front (hook-plate recesses), back; hand-holds front and rear."""
     ts, tp, W, ins = d.ts, d.tp, p.width, d.insert
     y_in0, y_in1 = ts - ins, W - ts + ins
     ox, oz = origin
@@ -584,21 +565,10 @@ def box_block(p: RampParams, d: Derived, code: str, name: str, origin: tuple[flo
     if p.opening_side != "none" and opening is None:
         d.warnings.append(f"Block {code} is too small for a cabinet opening with this border; opening omitted.")
 
-    outer_pk, side_notes, skip = {}, {}, set()
-    if side_recesses:
-        hand, pts = side_recesses
-        pw, ph, pd = PLATE
-        outer_pk[hand] = [(rect_loop(xc - pw / 2 - 1, zc - ph / 2 - 1, xc + pw / 2 + 1, zc + ph / 2 + 1, 3.0), pd,
-                           "recess") for xc, zc in pts]
-        side_notes[hand] = ["Hook-plate recesses on the outer face (L arrangement: A's back stands against it)."]
-        skip = {hand}
-        if opening is not None and p.opening_side in ("both", hand):
-            d.warnings.append(f"In the L arrangement A stands against B's {hand} side, so that side gets no cabinet "
-                              f"opening.")
     panels, screws, sched = _side_panels(
         p, d, code, origin, profile,
         [(f"{code}2", "Lid", lid, tp), (f"{code}3", "Bottom", bottom, tp), (f"{code}4", "Front panel", front, tp),
-         (f"{code}5", "Back panel", back, tp)], opening, 0.45 * W, material, None, None, outer_pk, side_notes, skip)
+         (f"{code}5", "Back panel", back, tp)], opening, 0.45 * W, material)
     panels.append(slab_panel(f"{code}2", f"Lid {code}", code, o3, lid, y_in0, y_in1,
                              rect_loop(0, 0, L, span), material=material, explode=ex(dz=60), d=d,
                              notes=["The stopper cleat is glued and screwed on top (see detail)."]))
@@ -631,7 +601,7 @@ def build_design(p: RampParams) -> Design:
     exB = (0.0, 0.0, 0.0)
     exC = (0.0, 0.0, 0.55 * h2 + 120)
 
-    # hook plates: 2 pairs on the touching faces of A (back) and B (front; its side panel in the L)
+    # hook plates: 2 pairs on the touching faces of A (back) and B (front)
     recesses: list[tuple[float, float]] = []
     if p.hook_plates:
         z_back_a = h1 - td if not d.front.triangle else (NOSE - td / math.cos(d.front.angle_rad)
@@ -641,19 +611,11 @@ def build_design(p: RampParams) -> Design:
             zc = min(zc, (tp + (min(z_back_a, h1 - tp) - 25 - p.handhold_height)) / 2)
         recesses = [(W / 2 - W / 4, zc), (W / 2 + W / 4, zc)]
 
-    # L arrangement (see layout.py): A turns 90° and stands with its back against one side panel of B, its
-    # landing level with C's toe. hand = B's side that A touches; bx(yc) = A's recess position along B
-    l_mode = p.layout == "L"
-    hand = ("right" if p.bed_side == "right" else "left") if l_mode else None
-    bx = (lambda yc: W - yc) if hand == "right" else (lambda yc: yc)
-    side_rec = [(bx(yc), zc) for yc, zc in recesses] if l_mode else []
-
     stop_gap = tp + 2 * STOP_CLEAR                     # slot in C's underside for the stopper cleat
     pa, ta, ia = wedge_block(p, d, "A", "Front wedge", (0.0, 0.0), d.front, exA, recesses=recesses, material=material)
-    pb, tb, ib = box_block(p, d, "B", "Rear box", (LA, 0.0), LB, h1, exB, recesses=[] if l_mode else recesses,
-                           side_recesses=(hand, side_rec) if l_mode and side_rec else None, material=material)
+    pb, tb, ib = box_block(p, d, "B", "Rear box", (LA, 0.0), LB, h1, exB, recesses=recesses, material=material)
     pc, tc, ic = wedge_block(p, d, "C", "Top wedge", (LA, zc0), d.top, exC, bevel_back=True, stopper_gap=stop_gap,
-                             no_rail=(hand, W) if l_mode else None, material=material)
+                             material=material)
 
     # stopper cleat on B's lid: sits in the slot between C's bottom and C's back panel, so C cannot slide
     # forwards, backwards or sideways; lift C straight up to take it off
@@ -673,15 +635,10 @@ def build_design(p: RampParams) -> Design:
     sched: list[Fastener] = ia.get("fasteners", []) + ib.get("fasteners", []) + ic.get("fasteners", [])
     if recesses:
         pw, ph, _ = PLATE
-        yb = (0.1, 2.5) if hand == "right" else (W - 2.5, W - 0.1)
         plates_a = [panel_prisms(rect_loop(yc - pw / 2, zc - ph / 2, yc + pw / 2, zc + ph / 2), LA - 2.5, LA - 0.1,
                                  frame_yz((0.0, 0.0, 0.0)))[0] for yc, zc in recesses]
-        if l_mode:
-            plates_b = [xz_prism(rect_loop(LA + xc - pw / 2, zc - ph / 2, LA + xc + pw / 2, zc + ph / 2), [], *yb,
-                                 (0.0, 0.0, 0.0)) for xc, zc in side_rec]
-        else:
-            plates_b = [panel_prisms(rect_loop(yc - pw / 2, zc - ph / 2, yc + pw / 2, zc + ph / 2), 0.1, 2.5,
-                                     frame_yz((LA, 0.0, 0.0)))[0] for yc, zc in recesses]
+        plates_b = [panel_prisms(rect_loop(yc - pw / 2, zc - ph / 2, yc + pw / 2, zc + ph / 2), 0.1, 2.5,
+                                 frame_yz((LA, 0.0, 0.0)))[0] for yc, zc in recesses]
         trims.append(SolidPart("HP-A", "Hook plates (A halves)", "steel", plates_a, exA, "A"))
         trims.append(SolidPart("HP-B", "Hook plates (B halves)", "steel", plates_b, exB, "B"))
         hardware.append(BomItem("H2", "Interlocking hook plate (flush-mount panel connector), pair", "Hardware", "Steel",
@@ -689,27 +646,22 @@ def build_design(p: RampParams) -> Design:
                                 notes="Recessed 2.5 mm. Fit A's halves 2 mm higher so A rests on its feet"))
         # 4 screws per plate half, heads in the plate, into the panel behind it
         offs = [(sx * (pw / 2 - 8), sz * (ph / 2 - 10)) for sx in (-1, 1) for sz in (-1, 1)]
-        for blk, panel_t in (("A", tp), ("B", ts if l_mode else tp)):
+        for blk, panel_t in (("A", tp), ("B", tp)):
             dia = 3.0 if panel_t < 12 else 3.5
             ln = screw_length(0, longest=panel_t - 1.5)
             pr_ = []
-            for (yc, zc), (xc, _) in zip(recesses, side_rec or recesses):
+            for yc, zc in recesses:
                 for du, dz in offs:
                     if blk == "A":
                         fr = frame_yz((0.0, 0.0, 0.0))
                         pr_ += [panel_prisms(circle_loop(yc + du, zc + dz, dia / 2), LA - 0.1 - ln, LA - 0.1, fr)[0],
                                 panel_prisms(circle_loop(yc + du, zc + dz, dia), LA - 0.1 - 0.6 * dia, LA - 0.1, fr)[0]]
-                    elif l_mode:
-                        y0 = 0.1 if hand == "right" else W - 0.1 - ln
-                        hy = (0.1, 0.1 + 0.6 * dia) if hand == "right" else (W - 0.1 - 0.6 * dia, W - 0.1)
-                        pr_ += [_cyl_y(LA + xc + du, zc + dz, dia / 2, y0, y0 + ln, (0.0, 0.0, 0.0)),
-                                _cyl_y(LA + xc + du, zc + dz, dia, *hy, (0.0, 0.0, 0.0))]
                     else:
                         fr, w0 = frame_yz((LA, 0.0, 0.0)), 0.1
                         pr_ += [panel_prisms(circle_loop(yc + du, zc + dz, dia / 2), w0, w0 + ln, fr)[0],
                                 panel_prisms(circle_loop(yc + du, zc + dz, dia), w0, w0 + 0.6 * dia, fr)[0]]
             trims.append(SolidPart(f"SP-{blk}", f"Hook plate screws {blk}", "screw", pr_, exA if blk == "A" else exB, blk))
-            where = "A's back panel" if blk == "A" else (f"B's {hand} side panel" if l_mode else "B's front panel")
+            where = "A's back panel" if blk == "A" else "B's front panel"
             sched.append(Fastener(blk, f"Hook plate halves → {where}", "Countersunk screw (plate fixing)",
                                   f"{dia:g} × {ln:g}", 4 * len(recesses), "4 per plate half; pilot Ø2 by hand"))
 
