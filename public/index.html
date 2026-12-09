@@ -84,26 +84,51 @@
       <div class="card" id="ai">
         <div class="card-head">
           <h2>Photo-real render (AI)</h2>
-          <span class="muted" id="ai-note">Google Gemini repaints the current 3D view as a photo. Set up the view first.</span>
+          <span class="muted" id="ai-note">Google Gemini turns the ramp into a photo. Set up the 3D view first.</span>
         </div>
-        <label class="ai-dir">Extra direction (optional, takes priority over the default bedroom scene)
-          <textarea id="ai-style" rows="2" maxlength="600" placeholder="e.g. evening lamp light, dark oak floor, a sleepy dachshund walking up the ramp, use the room in image 2"></textarea></label>
+        <div class="ai-modes" role="radiogroup" aria-label="Render mode">
+          <label><input type="radio" name="ai-mode" value="repaint" checked> <b>Repaint the 3D view</b><span>Same camera and framing, made photo-real</span></label>
+          <label><input type="radio" name="ai-mode" value="room"> <b>Put it in my room photo</b><span>Your photo stays as it is; the ramp is added next to the bed</span></label>
+          <label><input type="radio" name="ai-mode" value="generate"> <b>New photo</b><span>Fully generated real scene; the 3D view and photos are only references</span></label>
+        </div>
+        <p class="muted ai-mode-hint" id="ai-mode-hint"></p>
+        <label class="ai-dir">Extra direction (optional, overrides the default scene)
+          <textarea id="ai-style" rows="2" maxlength="1000" placeholder="e.g. evening lamp light, dark oak floor, a sleepy dachshund walking up the ramp"></textarea></label>
         <div class="ai-refs">
           <div class="ai-refs-head">
-            <span>Reference images (optional, up to 3)</span>
+            <span>Reference images (optional, up to <span id="ai-ref-max">4</span>)</span>
             <label class="btn ai-add">Add image<input id="ai-ref-file" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></label>
           </div>
           <div id="ai-ref-list" class="ai-ref-list"></div>
-          <p class="muted ai-ref-hint">Room: render the ramp in that room. Style: copy the light and mood. Material: copy the wood or fabric look. Images are shrunk in your browser before sending and are not stored.</p>
+          <p class="muted ai-ref-hint">Room: your room (the photo to edit in "Put it in my room photo"). Style: copy the light and mood. Material: copy the wood or fabric look. Images are shrunk in your browser before sending and are not stored.</p>
         </div>
-        <div class="calc-inputs">
+        <details id="ai-prompt-box" class="ai-box">
+          <summary>Prompt <span class="muted" id="ai-prompt-state">automatic</span></summary>
+          <div class="muted ai-order" id="ai-order"></div>
+          <textarea id="ai-prompt" rows="16" maxlength="8000" spellcheck="false"></textarea>
+          <div class="ai-row"><button id="ai-prompt-reset" class="btn" type="button">Back to the automatic prompt</button>
+            <span class="muted">Edit freely or replace it all. Once edited, your text is sent exactly as written and no longer follows the settings above.</span></div>
+        </details>
+        <details id="ai-settings" class="ai-box">
+          <summary>API settings</summary>
+          <div class="ai-grid">
+            <label>Model <input id="ai-model" list="ai-models" spellcheck="false"><datalist id="ai-models"></datalist></label>
+            <label>Aspect ratio <select id="ai-aspect"><option value="auto">Auto (match main image)</option><option value="">Model decides</option></select></label>
+            <label>Image size <select id="ai-size"><option value="">Model default</option></select></label>
+            <label>Images per run <select id="ai-count"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+            <label>Temperature <input id="ai-temp" type="number" min="0" max="2" step="0.1" placeholder="default"></label>
+            <label>Seed <input id="ai-seed" type="number" step="1" placeholder="random"></label>
+            <label>Thinking <select id="ai-think"><option value="">Model default</option><option value="minimal">Minimal</option><option value="high">High (3.1 models)</option></select></label>
+            <label class="ai-check"><input id="ai-view" type="checkbox" checked> Send the 3D view</label>
+          </div>
+          <p class="muted ai-models-hint" id="ai-models-hint"></p>
+        </details>
+        <div class="ai-row">
           <button id="ai-run" class="btn primary" type="button">Render photo</button>
+          <span class="muted" id="ai-status"></span>
         </div>
-        <div id="ai-out" class="ai-out" hidden>
-          <img id="ai-img" alt="AI photo-realistic render of the ramp">
-          <div class="ai-actions"><a id="ai-save" class="btn" download="ramp_render.png">Save image</a>
-            <span class="muted">AI image for presentation only. The drawings and 3D files are the reference.</span></div>
-        </div>
+        <div id="ai-out" class="ai-gallery"></div>
+        <p class="muted ai-disclaimer">AI images are for presentation only. The drawings and 3D files are the reference.</p>
       </div>
       <div id="messages" class="messages" aria-live="polite"></div>
 

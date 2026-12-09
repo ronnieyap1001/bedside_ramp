@@ -138,3 +138,26 @@ a.btn { text-decoration: none; display: inline-block; }
 .ai-ref button { font: inherit; font-size: 12px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line);
   background: var(--surface-2); color: var(--ink); cursor: pointer; }
 .ai-ref-hint { margin: 6px 0 0; }
+.ai-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin-bottom: 6px; }
+.ai-modes label { display: grid; grid-template-columns: auto 1fr; column-gap: 6px; align-items: start; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); cursor: pointer; font-size: 13px; }
+.ai-modes label span { grid-column: 2; font-size: 12px; color: var(--muted); }
+.ai-modes label:has(input:checked) { border-color: var(--accent, #b5652b); box-shadow: 0 0 0 1px var(--accent, #b5652b); }
+.ai-mode-hint { margin: 0 0 10px; font-size: 12.5px; min-height: 1em; }
+.ai-box { margin-bottom: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+.ai-box summary { cursor: pointer; padding: 2px 0; }
+.ai-box textarea { font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; box-sizing: border-box;
+  padding: 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); resize: vertical; }
+.ai-order { margin: 6px 0; font-size: 12px; }
+.ai-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0; font-size: 12.5px; }
+.ai-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 8px 0; }
+.ai-grid label { display: grid; gap: 3px; font-size: 12.5px; }
+.ai-grid input, .ai-grid select { font: inherit; font-size: 13px; padding: 5px 7px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--ink); min-width: 0; }
+.ai-grid .ai-check { display: flex; align-items: center; gap: 6px; }
+.ai-models-hint { margin: 0 0 4px; font-size: 12px; }
+.ai-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 10px; }
+.ai-gallery:empty { display: none; }
+.ai-result img { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; }
+.ai-result .ai-row { margin-top: 6px; }
+.ai-disclaimer { font-size: 12px; margin: 8px 0 0; }
