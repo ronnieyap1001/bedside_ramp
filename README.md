@@ -7,12 +7,12 @@ A dog ramp made of **3 light wooden cabinet blocks**: a front wedge, a rear box,
 ## How to use it (no installing anything)
 
 1. **Open https://bedside-ramp.vercel.app** in any browser (Mac, Windows, iPad).
-2. **Size it with the calculator.** Under *Arrangement* choose how the ramp stands next to the bed (end-on, alongside, or an L), at the bed's side or foot end, and which side; under *Bed (preview)* enter the mattress height and bed size. In the **Size calculator** card pick the dog's size and press *Suggest sizes*: it gives the block heights, lengths, both top flats, the overall length and whether it fits along the bed. *Apply to the ramp* fills them in.
+2. **Size it with the calculator.** Under *Bed (preview)* enter the mattress height and bed size. In the **Size calculator** card pick the dog's size and press *Suggest sizes*: it gives the block heights, lengths, both top flats and the overall length. *Apply to the ramp* fills them in.
    Then fine-tune the numbers on the left: block lengths, flat tops (0 = triangle), width, wood and the three board thicknesses, carpet, hand-holds, cabinet openings, screws…
    The 3D model, the key figures (both slopes, walkway width, box interior, weight of each block, stock panels needed) and the parts list update by themselves.
    - A **yellow note** is advice (for example "walkway is narrow").
    - A **red note** means the design can't be made (for example "too steep"); the Export button is greyed out until you fix it.
-3. Drag the 3D model with the mouse to turn it; the **Exploded** button pulls the parts apart.
+3. Drag empty space in the 3D view to turn it; the **Exploded** button pulls the parts apart. Click a block and drag it (or use the arrow keys, Q / E to turn) to **place the blocks on the grid** next to the bed (see *Placing the blocks* below).
 4. Click **Export package (ZIP)** and wait about 20–30 seconds. A ZIP file downloads.
 5. Double-click the ZIP to unpack it. Inside:
 
@@ -114,29 +114,29 @@ Weights include the carpet (about 0.5 kg per wedge), pads and hook plates. Each 
 
 Every fastener is in the 3D model, the BOM (one line per block and size) and the **fastener schedule** (web page, drawing sheet 3 and the BOM): side-panel screws into each cross panel, 4 screws per hook-plate half, 3 screws holding the stopper cleat, 12 foot pads, and the carpet staples. The default ramp uses about 120 screws.
 
-### Arrangement next to the bed
+### Placing the blocks (grid editor)
 
-| Arrangement | How it stands | Footprint (default sizes) |
-|---|---|---|
-| **Straight, end-on** | C's high end meets the bed; the dog walks straight on | 400 along the bed, 1500 into the room |
-| **Straight, alongside** | The ramp runs parallel to the bed edge; the dog steps sideways onto the bed | 1500 along the bed, 400 into the room |
-| **L** | B and C stand end-on to the bed; A stands beside B, parallel to the bed edge, its back against B's side panel and flush with B's front. The dog climbs A, steps across from A's landing onto C's toe and turns up C | A's length + W along the bed, B's length into the room |
+The blocks move on the floor grid in the 3D view like buildings in a city-builder game, as two pieces: **A** and **B + C** (C stays on B's lid).
 
-*Ramp at the bed's* picks the edge: the long **side** of the bed, or the **foot** (front) end. At the side the low end (or A, in the L) points towards the foot and is kept back from it by *Gap to the foot of the bed* (300 mm default) so nobody kicks it walking round the bed corner; at the foot end the ramp is centred on it. *Bed (alongside) / A (in the L) on the* is seen standing at the low end facing up the ramp.
+- Select a piece: click it, press **1** (A) or **2** (B + C), or use the *A* / *B + C* buttons. It turns blue.
+- Move it: drag it, or use the arrow keys / WASD / the arrow buttons. Steps are 50 mm (Shift: 250 mm). Arrow directions follow the camera.
+- Turn it 90°: **Q** / **E** or the ⟲ ⟳ buttons. *Reset* puts both back straight, end-on to the bed's side, 300 mm back from the foot.
+- An edge that comes within 25 mm of the other piece or the bed snaps flush, so pieces can stand tight together whatever their sizes.
+- Overlaps turn the piece red. The status line also says when C's top landing is not against the bed, and when A is not standing against B's front (then the hook plates do not lock A to B).
 
-In the L, A's top flat must be at least as long as the ramp is wide. B's side panel that A stands against carries the hook-plate recesses and gets no cabinet opening; C's side panel on that side has no rail over the first W of the slope, so the dog can step across. A itself is the same part as in the straight arrangements.
+Moving or turning a block happens in the browser only: no server call and no rebuild. The placement is saved with the params (`placement`) and goes into the room layout drawing and `ramp_with_bed.glb`, but it does not change the configuration ID or the parts. The parts are always the straight design (hook plates on A's back and B's front).
 
-The sample bed (base, mattress, duvet, pillows, headboard; size and colours adjustable) is for checking the fit only: it does not change the configuration ID or the parts. The web page warns if the top landing is more than 30 mm off the mattress top, or if the ramp is longer than the bed side.
+The sample bed (base, mattress, duvet, pillows, headboard; size and colours adjustable) is for checking the fit only: it does not change the configuration ID or the parts. Its foot corner is at (0, 0). The web page warns if the top landing is more than 30 mm off the mattress top.
 
 ### Size calculator
 
 For the chosen dog size (small / medium / large: slope 20° / 22° / 24°, width 350 / 400 / 500, top landing 300 / 400 / 500 mm) it:
 - sets the top landing so that, with pads and carpet, it is level with the mattress;
 - splits the height equally between the lower blocks and C;
-- works out each block's length from the slope plus its flat (top flat for standing before stepping onto the bed; the front flat is the mid landing, or the turning square in the L);
-- gives the overall length (A + B), the length along the bed and how far it sticks into the room, and checks it against the bed edge it stands at (the side minus the foot gap, or the foot end). When it does not fit it suggests another arrangement, or the slope that would fit.
+- works out each block's length from the slope plus its flat (top flat for standing before stepping onto the bed; the front flat is the mid landing);
+- gives the overall length (A + B). When the straight ramp is longer than the bed side it suggests turning A 90° beside B on the grid.
 
-You can set the steepest slope yourself. "Apply to the ramp" copies the sizes into the form.
+You can set the steepest slope yourself. "Apply to the ramp" copies the sizes into the form and puts the blocks back in the default place.
 
 ### Photo-real render (AI)
 
@@ -154,7 +154,6 @@ The key stays on the server (`ramp/ai_render.py` calls Gemini; the browser never
   - slope over 38°;
   - top flat between 0 and 3 board thicknesses;
   - upper or lower block under 150 mm;
-  - L arrangement with a front top flat shorter than the ramp width;
   - a part longer than the stock panel.
 - **Warnings** still allow export:
   - slope over 30°;
@@ -183,7 +182,7 @@ Part DXFs are drawn **machining face up**, origin at the part's lower-left corne
 ramp/params.py     all parameters (ranges, defaults, UI groups) + derived values + design checks
 ramp/geom2d.py     2D helpers: polygons, half-planes, offsets, bulge arcs, loops
 ramp/geometry.py   the product: blocks A/B/C, every panel as solid + flat CNC part (single source of truth), fasteners
-ramp/layout.py     arrangement next to the bed (block placement, L), sample bed, size calculator
+ramp/layout.py     block placement next to the bed (grid editor data, checks), sample bed, size calculator
 ramp/solids.py     prism engine: Frame (XZ / XY / YZ), layered panels with pockets on either face
 ramp/mesh.py       triangle meshes, STL + GLB writers, web viewer meshes
 ramp/step_writer.py exact STEP AP214 (planes + cylinders), coloured, named per part

@@ -32,7 +32,7 @@ STOP_CLEAR = 1.0    # clearance around the stopper cleat on B's lid
 PLATE = (40.0, 60.0, 2.5)   # hook plate width (across), height, recess depth
 
 
-PREVIEW_ONLY = {"foot_clearance", "bed_edge", "show_bed", "bed_height", "bed_length", "bed_width", "bed_frame_color", "bed_linen_color"}
+PREVIEW_ONLY = {"placement", "show_bed", "bed_height", "bed_length", "bed_width", "bed_frame_color", "bed_linen_color"}
 
 
 def _ui(group: str, step: float = 1, unit: str = "mm", label: str | None = None):
@@ -123,23 +123,13 @@ class RampParams(BaseModel):
     handhold_height: float = Field(32, ge=25, le=45, description="Hand-hold slot height (fingers)",
                                    json_schema_extra=_ui("Hand-holds", 1, label="Slot height"))
 
-    # --- Arrangement (relative to the bed) ------------------------------
-    layout: Literal["straight, end-on", "straight, alongside", "L"] = Field(
-        "straight, end-on", description="End-on: the top landing meets the bed and the dog walks straight on. "
-        "Alongside: the whole ramp runs parallel to the bed edge and the dog steps sideways onto the bed. "
-        "L: B and C stand end-on to the bed, A stands beside B parallel to the bed edge; the dog walks up A, "
-        "steps across onto C and turns up it",
-        json_schema_extra=_ui("Arrangement", unit="", label="Arrangement"))
-    bed_edge: Literal["side", "foot"] = Field(
-        "side", description="Which edge of the bed the ramp stands at: the long side, or the foot (front) end",
-        json_schema_extra=_ui("Arrangement", unit="", label="Ramp at the bed's"))
-    bed_side: Literal["left", "right"] = Field(
-        "left", description="Alongside: which side of the ramp the bed is on. L: which side of B and C the front wedge "
-        "A stands on. Both seen from the low end, facing up the ramp",
-        json_schema_extra=_ui("Arrangement", unit="", label="Bed (alongside) / A (in the L) on the"))
-    foot_clearance: float = Field(300, ge=0, le=1500, description="Keep the ramp's lowest end this far back from the "
-                                  "foot of the bed, so nobody kicks it walking round the bed corner",
-                                  json_schema_extra=_ui("Arrangement", 10, label="Gap to the foot of the bed"))
+    # --- Block placement (preview only) -----------------------------------
+    placement: dict[str, list[float]] | None = Field(
+        None, description="Where the blocks stand in the room, set with the grid editor in the 3D view: "
+        "{unit: [x, y, turn]} for the units 'A' and 'BC' (B with C on top). x, y = the corner of the unit's "
+        "footprint nearest the origin (mm; the bed covers x 0..bed width, y 0..bed length); turn = 0/90/180/270°. "
+        "Empty = the default: straight, end-on to the bed's side",
+        json_schema_extra={"group": "Placement", "hidden": True})
 
     # --- Bed (preview only) ------------------------------------------------
     show_bed: bool = Field(True, description="Show a sample bed in the 3D view and the room layout drawing",
@@ -192,15 +182,14 @@ class RampParams(BaseModel):
                     data.setdefault(k, t)
             if data.get("tread") in ("rubber strips", "grooves", "wooden cleats"):
                 data["tread"] = "carpet"
-            data["layout"] = {"straight, along the bed": "straight, alongside",
-                              "L, along the bed": "L"}.get(data.get("layout"), data.get("layout", "straight, end-on"))
-            for k in ("tread_pitch", "tread_width", "tread_depth", "tread_on_flats", "price_rubber_m"):
+            for k in ("tread_pitch", "tread_width", "tread_depth", "tread_on_flats", "price_rubber_m",
+                      "layout", "bed_edge", "bed_side", "foot_clearance"):     # replaced by the grid placement
                 data.pop(k, None)
         return data
 
     def config_id(self) -> str:
         """Short, stable ID for this exact configuration (used in file names).
-        Preview-only settings (the sample bed, where the ramp stands) do not change the ID."""
+        Preview-only settings (the sample bed, where the blocks stand) do not change the ID."""
         data = {k: (round(float(v), 4) if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
                 for k, v in self.model_dump().items() if k not in PREVIEW_ONLY}
         payload = json.dumps(data, sort_keys=True).encode()
@@ -311,9 +300,6 @@ def _check(p: RampParams, d: Derived) -> None:
     if d.ts < 12 and "plywood" not in p.species:
         d.warnings.append(f"{d.ts:g} mm solid side panels leave only {d.ts - d.dado:g} mm behind the housings. "
                           f"12 mm or more is safer (or use plywood).")
-    if p.layout.startswith("L") and p.front_flat < p.width:
-        d.errors.append(f"In the L arrangement the dog turns at the front wedge's top flat: make it at least as long "
-                        f"as the ramp is wide ({p.width:g} mm).")
     if p.tread == "carpet" and p.side_lip < d.carpet + 3:
         d.warnings.append(f"The side rails stand only {p.side_lip - d.carpet:g} mm above the carpet.")
     # part sizes versus the stock panel are checked in geometry.build_design (real part sizes)

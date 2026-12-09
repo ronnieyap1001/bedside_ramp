@@ -38,7 +38,8 @@ from .geom2d import bbox, bulge_points  # noqa: E402
 from .geometry import Design, FlatPart  # noqa: E402
 from .params import NOSE, PLATE, material_name  # noqa: E402
 from .hlr import project, view_basis  # noqa: E402
-from .layout import HEADBOARD, arranged, arrangement_text, bed_parts, block_transforms, footprint  # noqa: E402
+from .layout import (HEADBOARD, UNIT_NAME, arranged, arrangement_text, bed_box, bed_parts,  # noqa: E402
+                     block_transforms, placement, placement_check)
 from .solids import SolidPart as Part3D  # noqa: E402
 
 A3 = (420.0, 297.0)
@@ -475,11 +476,9 @@ def parts_list_sheet(design: Design, bom: Bom, n: int, total: int) -> Sheet:
         "    (A's halves 2 mm higher so A rests on its pads)." if p.hook_plates else "",
         "8. Stick 4 foot pads under each block (A, B and C)." if p.foot_pads else "8. (no foot pads)",
         "SET-UP",
-        ("9. Place B against the bed. Lower A onto B so the plates" if p.layout != "L" else
-         f"9. Stand B end-on to the bed. Stand A beside B, its back against"),
-        ("    engage. Lower C onto B's lid over the stopper cleat." if p.layout != "L" else
-         f"    B's {p.bed_side} side, flush with B's front; lower it so the plates engage."),
-        "    Lower C onto B's lid over the stopper cleat." if p.layout == "L" else "",
+        "9. Stand A and B as in the room layout. With A against B's",
+        "    front, lower A so the plates engage. Lower C onto B's lid",
+        "    over the stopper cleat.",
     ]
     for i, t_ in enumerate([s_ for s_ in steps if s_]):
         bold = t_.isupper() or t_.startswith("ASSEMBLY")
@@ -523,11 +522,12 @@ def parts_list_sheet(design: Design, bom: Bom, n: int, total: int) -> Sheet:
 def layout_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> Sheet:
     """Room layout: plan of the ramp beside the sample bed with the clearances, plus a 3D view."""
     p, d = design.params, design.derived
-    fp = footprint(p)
+    fit = placement_check(p)
     room = arranged(parts, p) + bed_parts(p)
-    bx0, by0, bx1, by1 = fp.bed
-    X0, Y0 = min(bx0, fp.x0) - 150, min(by0, fp.y0) - 150
-    X1, Y1 = max(bx1 + HEADBOARD[0], fp.x1) + 150, max(by1, fp.y1) + 150
+    bx0, by0, bx1, by1 = bed_box(p)
+    ex0, ey0, ex1, ey1 = fit.extent
+    X0, Y0 = min(bx0, ex0) - 150, min(by0, ey0) - 150
+    X1, Y1 = max(bx1, ex1) + 150, max(by1 + HEADBOARD[0], ey1) + 150
     den = _pick_scale(215, 190, X1 - X0, Y1 - Y0)
     s_ = 1 / den
     sh = Sheet("Room layout", design, den)
@@ -536,24 +536,13 @@ def layout_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> She
     _place(sh, vis, s_, ox, oy, "VISIBLE")
     P = lambda x, y: (ox + x * s_, oy + y * s_)  # noqa: E731
     sh.text("PLAN (from above)", (30, 70 - 4), h=2.8)
-    side_edge = p.bed_edge == "side"
-    if p.layout == "straight, alongside":
-        y_dim = oy + (min(by0, fp.y0) * s_) - 8
-        if side_edge:
-            sh.hdim(P(bx0, fp.y0), P(fp.x0, fp.y0), y_dim)
-        sh.hdim(P(fp.x0, fp.y0), P(fp.x1, fp.y0), y_dim)
-        if side_edge and fp.head_space > 0:
-            sh.hdim(P(fp.x1, fp.y0), P(bx1, fp.y0), y_dim)
-        sh.vdim(P(fp.x0, fp.y0), P(fp.x0, fp.y1), ox + fp.x0 * s_ - 10)
-    else:
-        x_dim = ox + min(fp.x0, bx0) * s_ - 10
-        if side_edge:                  # gap between the bed's foot and the ramp
-            if fp.head_sign > 0:
-                sh.vdim(P(fp.x0, by0), P(fp.x0, fp.y0), x_dim)
-            else:
-                sh.vdim(P(fp.x0, fp.y1), P(fp.x0, by1), x_dim)
-        sh.vdim(P(fp.x0, fp.y0), P(fp.x0, fp.y1), x_dim)
-        sh.hdim(P(fp.x0, fp.y0), P(fp.x1, fp.y0), oy + min(by0, fp.y0) * s_ - 8)
+    # overall floor space of the blocks, and where they start from the foot of the bed
+    y_dim = oy + min(by0, ey0) * s_ - 8
+    sh.hdim(P(ex0, ey0), P(ex1, ey0), y_dim)
+    x_dim = ox + min(bx0, ex0) * s_ - 10
+    sh.vdim(P(ex0, ey0), P(ex0, ey1), x_dim)
+    if ey0 > by0 + 1:
+        sh.vdim(P(ex0, by0), P(ex0, ey0), x_dim - 8)
     tf = block_transforms(p)
     for b in design.blocks:
         R, t = tf[b.code]
@@ -564,10 +553,7 @@ def layout_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> She
         sh.text(b.code, at, h=2.8, align=TextEntityAlignment.MIDDLE_CENTER, layer="BALLOON")
     sh.text("BED", P((bx0 + bx1) / 2, (by0 + by1) / 2), h=3.2, align=TextEntityAlignment.MIDDLE_CENTER)
 
-    if p.layout == "straight, alongside":         # look from the room side, towards the bed
-        vy = 1.25 if p.bed_side == "left" else -1.25
-    else:                                          # look from the foot end of the bed towards its head
-        vy = 1.25 * fp.head_sign if fp.bed_axis == "y" else (1.25 if p.bed_side == "left" or p.layout != "L" else -1.25)
+    vy = 1.25                                      # look from the foot end of the bed towards its head
     vd = (1.0, vy, -0.85)
     vis, _ = project(room, vd, hidden=False)
     sc, dx, dy = _fit(vis, (262, 120, 404, 270))
@@ -575,20 +561,17 @@ def layout_sheet(design: Design, parts: list[Part3D], n: int, total: int) -> She
     sh.text("WITH THE SAMPLE BED (NTS)", (262, 113), h=2.8)
 
     diff = d.finished_height - p.bed_height
+    pl = placement(p)
     notes = [
-        "Arrangement: " + arrangement_text(p),
-        f"Along the bed {fp.along_bed:g} mm, into the room {fp.into_room:g} mm.",
-        f"Overall ramp length (A + B) {p.front_length + p.rear_length:g} mm.",
-        (f"Low end kept {p.foot_clearance:g} mm back from the foot of the bed," if side_edge else
-         "Centred on the foot end of the bed."),
-        "so nobody kicks it walking round the corner." if side_edge else "",
+        "Arrangement: " + arrangement_text(p) + " (set on the grid in the configurator).",
+        f"Floor space {ex1 - ex0:g} × {ey1 - ey0:g} mm; overall ramp length (A + B) {p.front_length + p.rear_length:g} mm.",
+        *(f"{UNIT_NAME[u]}: corner at x {pl[u][0]:g}, y {pl[u][1]:g} mm, turned {pl[u][2]:g}° "
+          f"(bed foot corner = 0, 0)." for u in ("A", "BC")),
         f"Top landing with pads and carpet {d.finished_height:g} mm; mattress top {p.bed_height:g} mm "
         f"({'level' if abs(diff) < 10 else f'{abs(diff):.0f} mm ' + ('above' if diff > 0 else 'below')}).",
+        *fit.issues, *fit.notes,
         "The bed is a sample for checking the fit; it is not part of the order.",
     ]
-    if p.layout == "L":
-        notes.insert(2, f"A stands beside B, its back against B's {p.bed_side} side (hook plates there).")
-        notes.insert(3, "The dog steps across from A's landing onto C's toe (no rail there) and turns up C.")
     notes = [t_ for t_ in notes if t_]
     for i, t_ in enumerate(notes):
         sh.text(t_, (262, 100 - i * 4.4), h=2.1)
